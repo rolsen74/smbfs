@@ -33,35 +33,10 @@
 
 /****************************************************************************/
 
-#ifndef _QUAD_MATH_H
 #include "quad_math.h"
-#endif /* _QUAD_MATH_H */
+#include <exec/types.h>
 
-/****************************************************************************/
-
-#ifndef _SPLAY_H
-#include "splay.h"
-#endif /* _SPLAY_H */
-
-/*****************************************************************************/
-
-#ifndef _SMB_FS_SB
-#include <smb/smb_fs_sb.h>
-#endif /* _SMB_FS_SB */
-
-#ifndef _SMB_H
-#include <smb/smb.h>
-#endif /* _SMB_H */
-
-/*****************************************************************************/
-
-/* These should make the respective purpose of each make_open()
- * parameter clearer. The read/write and truncate options are
- * also used by smba_open().
- */
-#define open_dont_need_fid	FALSE
-#define open_need_fid		TRUE
-
+/* Access and truncation flags for smba_open(). */
 #define open_read_only		FALSE
 #define open_writable		TRUE
 
@@ -99,94 +74,14 @@ typedef struct smba_stat
 
 /*****************************************************************************/
 
-typedef struct dircache
-{
-	struct MinNode		min_node;
-
-	S32					base;
-	S32					cache_used;	/* number of cache entries
-									 * currently used
-									 */
-	S32					eof;		/* cache end is eof */
-	S32					is_valid;	/* cache can be used */
-
-	S32					sid;		/* search identifier */
-	S32					close_sid;	/* if cache scan is restarted without closing
-									 * the directory first, this is the id to use.
-									 */
-	U32				resume_key;	/* for resuming directory scanning with
-									 * TRANS2_FIND_FIRST2/TRANS2_FIND_NEXT2
-									 */
-	U8					search_resume_key[22];
-									/* For resuming directory scanning with
-									 * SMB_COM_FIND.
-									 */
-	S32					num_entries_read;
-	S32					cache_base;
-									/* Total number of cache entries read
-									 * over multiple cache refill operations.
-									 */
-	U32				created_at;	/* for invalidation */
-
-	struct smba_file *	cache_for;	/* owner of this cache */
-
-	S32					cache_size;	/* number of entries available
-									 * for caching
-									 */
-	struct smb_dirent	cache[];
-} dircache_t;
-
-typedef struct smba_server
-{
-	struct smb_server	server;
-	struct MinList		open_files;
-
-	#ifdef USE_SPLAY_TREE
-
-	struct splay_tree	open_file_address_tree;
-	struct splay_tree	open_file_name_tree;
-
-	#endif /* USE_SPLAY_TREE */
-
-	U32				num_open_files;
-
-	struct MinList		dircache_list;
-	S32					dircache_list_size;
-
-	U32			supports_E:1;
-	U32			supports_E_known:1;
-} smba_server_t;
-
-typedef struct smba_file
-{
-	struct MinNode			node;
-
-	#ifdef USE_SPLAY_TREE
-
-	struct splay_node		splay_address_node;
-	struct splay_node		splay_name_node;
-
-	#endif /* USE_SPLAY_TREE */
-
-	struct smba_server *	server;
-
-	struct smb_dirent		dirent;
-	U32					attr_time;		/* time when dirent was read */
-	dircache_t *			dircache;		/* content cache for directories */
-
-	U32				is_valid:1;		/* server was down, entry removed, ... */
-	U32				attr_dirty:1;	/* attribute cache is dirty */
-} smba_file_t;
-
-/****************************************************************************/
+/* File and server handles are owned by the active protocol backend. */
+typedef struct smba_server smba_server_t;
+typedef struct smba_file smba_file_t;
 
 typedef S32 (*smba_callback_t) (PTR callback_data, S32 fpos, S32 nextpos, CONST_STR name, S32 eof, const smba_stat_t * st);
 
 /****************************************************************************/
 
-S32 get_dircache_entries_available(const dircache_t * dircache);
-struct smb_dirent * get_next_dircache_entry(dircache_t * dircache);
-struct smb_dirent * get_first_dircache_entry(dircache_t * dircache);
 void smba_disconnect(smba_server_t *server);
 S32 smba_open(smba_server_t *s, CONST_STR name, S32 writable, S32 truncate_file, smba_file_t **file, S32 *error_ptr);
 void smba_close(smba_server_t *s, smba_file_t *f);
@@ -202,8 +97,29 @@ S32 smba_remove(smba_server_t *s, CONST_STR path, S32 *error_ptr);
 S32 smba_rmdir(smba_server_t *s, CONST_STR path, S32 *error_ptr);
 S32 smba_rename(smba_server_t *s, CONST_STR from, CONST_STR to, S32 *error_ptr);
 S32 smba_statfs(smba_server_t *s, S32 *blocks, S32 *used, S32 *error_ptr);
-void smba_invalidate_all_inodes(smba_server_t *server);
-S32 smba_start(CONST_STR service, CONST_STR opt_workgroup, CONST_STR opt_username, CONST_STR opt_password, CONST_STR opt_clientname, CONST_STR opt_servername, S32 opt_cachesize, S32 opt_cache_tables, S32 opt_max_transmit, S32 opt_timeout, S32 opt_raw_smb, S32 opt_unicode, S32 opt_prefer_core_protocol, S32 opt_case_sensitive, S32 opt_session_setup_delay_unicode, S32 opt_write_behind, S32 opt_smb_request_write_threshold, S32 opt_smb_request_read_threshold, S32 opt_scatter_gather, S32 opt_tcp_no_delay, S32 opt_socket_receive_buffer_size, S32 opt_socket_send_buffer_size, S32 *error_ptr, S32 *smb_error_class_ptr, S32 *smb_error_ptr, smba_connect_parameters_t *smba_connect_par, smba_server_t **smba_server_ptr);
+S32 smba_start(CONST_STR service, CONST_STR opt_workgroup, CONST_STR opt_username, CONST_STR opt_password, CONST_STR opt_clientname, CONST_STR opt_servername, S32 opt_cachesize, S32 opt_cache_tables, S32 opt_max_transmit, S32 opt_timeout, S32 opt_raw_smb, S32 opt_unicode, S32 opt_prefer_core_protocol, S32 opt_case_sensitive, S32 opt_session_setup_delay_unicode, S32 opt_write_behind, S32 opt_smb_request_write_threshold, S32 opt_smb_request_read_threshold, S32 opt_scatter_gather, S32 opt_tcp_no_delay, S32 opt_socket_receive_buffer_size, S32 opt_socket_send_buffer_size, S32 *error_ptr, smba_connect_parameters_t *smba_connect_par, smba_server_t **smba_server_ptr);
+S32 smba_uses_unicode(const smba_server_t *server);
+S32 smba_is_directory(const smba_file_t *file);
+S32 smba_flush(smba_server_t *server, S32 *error_ptr);
+S32 smba_wait_for_server(smba_server_t *server, ULONG *signals);
+S32 smba_error_to_errno(const smba_server_t *server, S32 error);
+S32 smba_error_to_ioerr(S32 error);
+STR smba_error_text(S32 error);
+#ifdef SMBFS_HAVE_SMB2
+enum smba_smb2_start_result
+{
+	SMBA_SMB2_FAILED = -1,
+	SMBA_SMB2_CONNECTED,
+	SMBA_SMB2_UNSUPPORTED
+};
+
+enum smba_smb2_start_result smba_start_smb2(CONST_STR service, CONST_STR domain, CONST_STR user,
+                    CONST_STR password, CONST_STR workstation, S32 timeout, BOOL allow_fallback,
+                    smba_connect_parameters_t *parameters, smba_server_t **server);
+#endif
+#if defined(DUMP_SMB)
+void smba_control_dump(S32 enable, S32 level, CONST_STR file_name);
+#endif
 S32 smba_get_dircache_size(struct smba_server *server);
 S32 smba_change_dircache_size(struct smba_server *server, S32 cache_size);
 

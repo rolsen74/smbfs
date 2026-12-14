@@ -56,19 +56,13 @@
 #include "smb_abstraction.h"
 #include "cp437.h"
 #include "cp850.h"
-#include "errors.h"
 #include "quad_math.h"
-#include "dump_smb.h"
 #include "parse-smb-url.h"
 
 /****************************************************************************/
 
 #include <exec/exectags.h>
 
-#include <smb/smb_fs_sb.h>
-#include <smb/smb_fs.h>
-#include <smb/smbno.h>
-#include <smb/smb.h>
 
 /****************************************************************************/
 
@@ -281,7 +275,7 @@ static BOOL setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgro
 					BOOL opt_change_username_case, BOOL opt_change_password_case, CONST_STR opt_clientname,
 					CONST_STR opt_servername, S32 opt_cachesize, S32 opt_cache_tables, S32 opt_max_transmit, S32 opt_timeout,
 					LONG * opt_time_zone_offset, LONG * opt_dst_offset, BOOL opt_raw_smb, BOOL opt_unicode,
-					BOOL opt_prefer_core_protocol, BOOL opt_session_setup_delay_unicode, BOOL opt_write_behind,
+					CONST_STR opt_protocol, BOOL opt_session_setup_delay_unicode, BOOL opt_write_behind,
 					S32 opt_smb_request_write_threshold, S32 opt_smb_request_read_threshold, BOOL scatter_gather,
 					BOOL tcp_no_delay, S32 socket_receive_buffer_size, S32 socket_send_buffer_size, CONST_STR device_name,
 					CONST_STR volume_name, BOOL add_volume, CONST_STR translation_file );
@@ -1806,14 +1800,26 @@ smbfs_main ( void )
 	/* Restrict the command set which smbfs uses? */
 	if ( args.Protocol == NULL )
 	{
+#ifdef SMBFS_HAVE_SMB2
+		args.Protocol = "AUTO";
+#else
 		args.Protocol = "CORE";
+#endif
 
 		D ( ( "using 'protocol=%s'.", args.Protocol ) );
 	}
 
-	if ( Stricmp ( args.Protocol, "NT1" ) != SAME && Stricmp ( args.Protocol, "CORE" ) != SAME )
+	if ( Stricmp ( args.Protocol, "NT1" ) != SAME && Stricmp ( args.Protocol, "CORE" ) != SAME
+#ifdef SMBFS_HAVE_SMB2
+		 && Stricmp ( args.Protocol, "SMB2" ) != SAME && Stricmp ( args.Protocol, "AUTO" ) != SAME
+#endif
+	   )
 	{
-		report_error ( "'PROTOCOL' parameter must be either 'NT1' or 'CORE'." );
+#ifdef SMBFS_HAVE_SMB2
+		report_error ( "'PROTOCOL' must be 'AUTO', 'SMB2', 'NT1', or 'CORE'." );
+#else
+		report_error ( "'PROTOCOL' must be 'NT1' or 'CORE'. SMB2 requires a build with libsmb2." );
+#endif
 		goto out;
 	}
 
@@ -1984,7 +1990,7 @@ smbfs_main ( void )
 			dump_smb_level = ( *args.DumpSMBLevel );
 
 		if ( args.DumpSMB && WBStartup == NULL )
-			control_smb_dump ( TRUE, dump_smb_level, (CONST_STR)args.DumpSMBFile );
+			smba_control_dump ( TRUE, dump_smb_level, (CONST_STR)args.DumpSMBFile );
 	}
 #else
 	{
@@ -2063,7 +2069,7 @@ smbfs_main ( void )
 				 get_switch_status ( args.ChangeUserNameCase, TRUE ), get_switch_status ( args.ChangePasswordCase, FALSE ),
 				 args.ClientName, args.ServerName, cache_size, cache_tables, max_transmit, timeout, args.TimeZoneOffset,
 				 args.DSTOffset, ! args.NetBIOSTransport, /* Use raw SMB transport instead of NetBIOS transport? */
-				 Stricmp ( args.Unicode, "OFF" ) != SAME, Stricmp ( args.Protocol, "CORE" ) == SAME,
+				 Stricmp ( args.Unicode, "OFF" ) != SAME, args.Protocol,
 				 Stricmp ( args.SessionSetup, "DELAY" ) == SAME, args.WriteBehind, ( *args.WriteThreshold ),
 				 ( *args.ReadThreshold ), get_switch_status ( args.ScatterGather, FALSE ),
 				 get_switch_status ( args.TCPDelay, FALSE ), ( *args.SocketReceiveBuf ), ( *args.SocketSendBuf ),
@@ -2149,7 +2155,7 @@ out:
 #if defined( DUMP_SMB )
 	{
 		if ( args.DumpSMB && WBStartup == NULL )
-			control_smb_dump ( FALSE, 0, NULL );
+			smba_control_dump ( FALSE, 0, NULL );
 	}
 #endif /* DUMP_SMB */
 
@@ -2221,47 +2227,9 @@ posix_strerror ( S32 error )
 {
 	STR result;
 
-	/* Is this one of our own error codes? */
-	if ( error >= error_end_of_file )
-	{
-		static const struct
-		{
-			S32		  code;
-			CONST_STR message;
-		} messages[] = { { error_end_of_file, "end of file" },
-						 { error_invalid_netbios_session, "invalid NetBIOS session" },
-						 { error_message_exceeds_buffer_size, "message exceeds buffer size" },
-						 { error_invalid_buffer_format, "invalid buffer format" },
-						 { error_data_exceeds_buffer_size, "data exceeds buffer size" },
-						 { error_invalid_parameter_size, "invalid parameter size" },
-						 { error_check_smb_error, "check SMB error class and code" },
-						 { error_server_setup_incomplete, "server setup incomplete" },
-						 { error_server_connection_invalid, "server connection invalid" },
-						 { error_smb_message_signature_missing, "SMB message signature missing" },
-						 { error_smb_message_too_short, "SMB message too short" },
-						 { error_smb_message_invalid_command, "SMB message invalid command" },
-						 { error_smb_message_invalid_word_count, "SMB message invalid word count" },
-						 { error_smb_message_invalid_byte_count, "SMB message invalid byte count" },
-						 { error_looping_in_find_next, "looping in find_next" },
-						 { error_invalid_directory_size, "invalid directory size" },
-						 { error_session_request_failed, "session request failed" },
-						 { error_unsupported_dialect, "unsupported dialect" },
-						 { -1, NULL } };
+	result = smba_error_text ( error );
 
-		S32 i;
-
-		result = "";
-
-		for ( i = 0; messages[i].code != -1; i++ )
-		{
-			if ( messages[i].code == error )
-			{
-				result = (STR)messages[i].message;
-				break;
-			}
-		}
-	}
-	else
+	if ( result == NULL )
 	{
 		struct TagItem tags[2];
 
@@ -2972,545 +2940,6 @@ LocalSNPrintf ( STR buffer, S32 limit, CONST_STR formatString, ... )
 
 /****************************************************************************/
 
-/* NetBIOS broadcast name query code courtesy of Christopher R. Hertel.
- * Thank you very much, Chris!
- */
-struct addr_entry
-{
-	U16 flags;
-	U8	address[4];
-};
-
-struct nmb_header
-{
-	U16 name_trn_id;
-	U16 flags;
-	U16 qdcount;
-	U16 ancount;
-	U16 nscount;
-	U16 arcount;
-};
-
-static void
-L1_Encode ( U8 * dst, CONST_STR name, const U8 pad, const U8 sfx )
-{
-	S32 i = 0;
-	S32 j = 0;
-	S32 k;
-
-	while ( ( '\0' != name[i] ) && ( i < 15 ) )
-	{
-		k = ToUpper ( (U8)name[i] );
-		i++;
-		dst[j++] = 'A' + ( ( k & 0xF0 ) >> 4 );
-		dst[j++] = 'A' + ( k & 0x0F );
-	}
-
-	i = 'A' + ( ( pad & 0xF0 ) >> 4 );
-	k = 'A' + ( pad & 0x0F );
-
-	while ( j < 30 )
-	{
-		dst[j++] = i;
-		dst[j++] = k;
-	}
-
-	dst[30] = 'A' + ( ( sfx & 0xF0 ) >> 4 );
-	dst[31] = 'A' + ( sfx & 0x0F );
-	dst[32] = '\0';
-}
-
-static S32
-L2_Encode ( U8 * dst, CONST_STR name, const U8 pad, const U8 sfx, CONST_STR scope )
-{
-	S32 lenpos;
-	S32 i;
-	S32 j;
-
-	L1_Encode ( &dst[1], name, pad, sfx );
-
-	dst[0] = 0x20;
-	lenpos = 33;
-
-	if ( '\0' != ( *scope ) )
-	{
-		do
-		{
-			for ( i = 0, j = ( lenpos + 1 ); ( '.' != scope[i] ) && ( '\0' != scope[i] ); i++, j++ )
-			{
-				dst[j] = ToUpper ( (U8)scope[i] );
-			}
-
-			dst[lenpos] = (U8)i;
-			lenpos += i + 1;
-			scope += i;
-		} while ( '.' == ( *scope++ ) );
-
-		dst[lenpos] = '\0';
-	}
-
-	return ( lenpos + 1 );
-}
-
-S32
-BroadcastNameQuery ( CONST_STR name, CONST_STR scope, U8 * address )
-{
-	static const U8 header[12] = {
-		0x07, 0xB0, /* 1964 == 0x07B0. */
-		0x01, 0x10, /* Binary 0 0000 0010001 0000 */
-		0x00, 0x01, /* One name query. */
-		0x00, 0x00, /* Zero answers. */
-		0x00, 0x00, /* Zero authorities. */
-		0x00, 0x00	/* Zero additional. */
-	};
-
-	static const U8 query_tail[4] = { 0x00, 0x20, 0x00, 0x01 };
-
-	struct timeval	   tv;
-	fd_set			   read_fds;
-	S32				   sock_fd;
-	S32				   option_true = 1;
-	struct sockaddr_in sox;
-	struct nmb_header  nmb_header;
-	U8				   buffer[512];
-	S32				   total_len;
-	S32				   i, n;
-	S32				   result;
-	struct servent *   s;
-
-	ENTER ();
-
-	PROFILE_OFF ();
-
-	sock_fd = socket ( PF_INET, SOCK_DGRAM, IPPROTO_UDP );
-	if ( sock_fd < 0 )
-	{
-		SHOWMSG ( "couldn't get the socket" );
-		result = errno;
-		goto out;
-	}
-
-	if ( setsockopt ( sock_fd, SOL_SOCKET, SO_BROADCAST, &option_true, sizeof ( option_true ) ) < 0 )
-	{
-		SHOWMSG ( "couldn't enable the broadcast option" );
-		result = errno;
-		goto out;
-	}
-
-	memset ( &sox, 0, sizeof ( sox ) );
-
-	sox.sin_family		= AF_INET;
-	sox.sin_addr.s_addr = htonl ( 0xFFFFFFFF );
-
-	s = getservbyname ( "netbios-ns", "udp" );
-	if ( s != NULL )
-		sox.sin_port = s->s_port;
-	else
-		sox.sin_port = htons ( 137 );
-
-	memcpy ( buffer, header, ( total_len = sizeof ( header ) ) );
-
-	n = L2_Encode ( &buffer[total_len], name, ' ', '\0', scope );
-	total_len += n;
-
-	ASSERT ( total_len <= (S32)sizeof ( buffer ) );
-
-	memcpy ( &buffer[total_len], query_tail, sizeof ( query_tail ) );
-	total_len += sizeof ( query_tail );
-
-	ASSERT ( total_len <= (S32)sizeof ( buffer ) );
-
-	result = ENOENT;
-	n	   = 0;
-
-	/* Send the query packet; retry five times with a one-second
-	 * delay in between.
-	 */
-	for ( i = 0; i < 5; i++ )
-	{
-		if ( sendto ( sock_fd, (PTR)buffer, total_len, 0, (struct sockaddr *)&sox, sizeof ( struct sockaddr_in ) ) < 0 )
-		{
-			SHOWMSG ( "could not send the packet" );
-			result = errno;
-			goto out;
-		}
-
-		/* Wait for a response to arrive. */
-		tv.tv_sec  = 1;
-		tv.tv_usec = 0;
-
-		FD_ZERO ( &read_fds );
-		FD_SET ( sock_fd, &read_fds );
-
-		if ( WaitSelect ( sock_fd + 1, &read_fds, NULL, NULL, &tv, NULL ) > 0 )
-		{
-			n = recv ( sock_fd, buffer, sizeof ( buffer ), 0 );
-			if ( n < 0 )
-			{
-				SHOWMSG ( "could not pick up the response packet" );
-				result = errno;
-				goto out;
-			}
-			else if ( n > 0 )
-			{
-				break;
-			}
-		}
-	}
-
-	/* Did we get anything at all? */
-	if ( n > (S32)sizeof ( nmb_header ) )
-	{
-		/* Check whether the query was successful. */
-		memcpy ( &nmb_header, buffer, sizeof ( nmb_header ) );
-		if ( ( nmb_header.flags & 0xF ) == OK )
-		{
-			/* Find the NB/IP fields which directly follow
-			 * the name.
-			 */
-			const U8 *name_end;
-
-			name_end = memchr ( buffer + sizeof ( header ), 0, n - sizeof ( header ) );
-			if ( name_end == NULL )
-				goto out;
-
-			for ( i = ( name_end - buffer ) + 1;
-				  i < n - (S32)sizeof ( query_tail ); i++ )
-			{
-				if ( memcmp ( &buffer[i], query_tail, sizeof ( query_tail ) ) == SAME )
-				{
-					S32 start;
-
-					/* This should be the start of the interesting bits;
-					 * we skip the NB/IP fields and the TTL field.
-					 */
-					start = i + sizeof ( query_tail ) + sizeof ( S32 );
-					if ( start <= n - (S32)sizeof ( U16 ) )
-					{
-						U16				  read_len;
-						struct addr_entry addr_entry;
-
-						/* This should be the read length. */
-						memcpy ( &read_len, &buffer[start], 2 );
-
-						/* Is there any useful and readable data attached? */
-						if ( read_len >= sizeof ( addr_entry )
-							 && start + (S32)sizeof ( read_len ) + (S32)sizeof ( addr_entry ) <= n )
-						{
-							/* Copy a single address entry; this should be
-							 * just the one we need.
-							 */
-							memcpy ( &addr_entry, &buffer[start + sizeof ( read_len )], sizeof ( addr_entry ) );
-
-							/* Copy the address field (IPv4 only). */
-							memcpy ( address, addr_entry.address, 4 );
-
-							result = 0;
-						}
-					}
-
-					break;
-				}
-			}
-		}
-	}
-
-out:
-
-	if ( sock_fd >= 0 )
-		CloseSocket ( sock_fd );
-
-	PROFILE_ON ();
-
-	RETURN ( result );
-	return ( result );
-}
-
-/* This is the counterpart to the BroadcastNameQuery() function
- * which not only retrieves the name of the workstation, but also
- * the name of the workgroup, if possible.
- */
-S32
-SendNetBIOSStatusQuery ( struct sockaddr_in sox, STR server_name, S32 server_name_size, STR workgroup_name,
-						 S32 workgroup_name_size )
-{
-	static const U8 query[]
-		= { 0x07, 0xB2, /* 1970 == 0x07B2. */
-			0x00, 0x00, /* Binary 0 0000 0010001 0000 */
-			0x00, 0x01, /* One name query. */
-			0x00, 0x00, /* Zero answers. */
-			0x00, 0x00, /* Zero authorities. */
-			0x00, 0x00, /* Zero additional. */
-
-			/* Question name: "*" padded with \0 bytes, layer 2 encoded, NUL-terminated. */
-			0x20, /* NetBIOS name format. */
-			0x43, 0x4b, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
-			0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x00,
-
-			/* Question type: NBSTAT = 33 (NetBIOS status query) */
-			0x00, 0x21,
-
-			/* Question class: IN = 1 */
-			0x00, 0x01 };
-
-	static const U8 query_tail[4] = { 0x00, 0x21, 0x00, 0x01 };
-
-	struct timeval	  tv;
-	fd_set			  read_fds;
-	S32				  sock_fd;
-	struct nmb_header nmb_header;
-	U8				  buffer[512];
-	S32				  i, n;
-	S32				  result;
-	struct servent *  s;
-
-	ENTER ();
-
-	PROFILE_OFF ();
-
-	if ( server_name != NULL && server_name_size > 0 )
-	{
-		server_name_size--;
-		server_name[0] = '\0';
-	}
-
-	if ( workgroup_name != NULL && workgroup_name_size > 0 )
-	{
-		workgroup_name_size--;
-		workgroup_name[0] = '\0';
-	}
-
-	sock_fd = socket ( PF_INET, SOCK_DGRAM, IPPROTO_UDP );
-	if ( sock_fd < 0 )
-	{
-		SHOWMSG ( "couldn't get the socket" );
-		result = errno;
-		goto out;
-	}
-
-	s = getservbyname ( "netbios-ns", "udp" );
-	if ( s != NULL )
-		sox.sin_port = s->s_port;
-	else
-		sox.sin_port = htons ( 137 );
-
-	result = ENOENT;
-	n	   = 0;
-
-	/* Send the query packet; retry five times with a one-second
-	 * delay in between.
-	 */
-	for ( i = 0; i < 5; i++ )
-	{
-		if ( sendto ( sock_fd, (PTR)query, sizeof ( query ), 0, (struct sockaddr *)&sox, sizeof ( sox ) ) < 0 )
-		{
-			SHOWMSG ( "could not send the packet" );
-			result = errno;
-			goto out;
-		}
-
-		/* Wait for a response to arrive. */
-		tv.tv_sec  = 1;
-		tv.tv_usec = 0;
-
-		FD_ZERO ( &read_fds );
-		FD_SET ( sock_fd, &read_fds );
-
-		if ( WaitSelect ( sock_fd + 1, &read_fds, NULL, NULL, &tv, NULL ) > 0 )
-		{
-			n = recv ( sock_fd, buffer, sizeof ( buffer ), 0 );
-			if ( n < 0 )
-			{
-				SHOWMSG ( "could not pick up the response packet" );
-				result = errno;
-				goto out;
-			}
-			else if ( n > 0 )
-			{
-				break;
-			}
-		}
-	}
-
-	/* Did we get anything at all? */
-	if ( n > (S32)sizeof ( nmb_header ) )
-	{
-		/* Check whether the query was successful, is a response,
-		 * and if there is an answer in it.
-		 */
-		memcpy ( &nmb_header, buffer, sizeof ( nmb_header ) );
-
-		D ( ( "status = %ld", ( nmb_header.flags & 0xF ) ) );
-		D ( ( "is response = %s", ( nmb_header.flags & 0x8000 ) ? "yes" : "no" ) );
-		D ( ( "number of answers = %ld", nmb_header.ancount ) );
-
-		if ( ( nmb_header.flags & 0xF ) == OK && ( nmb_header.flags & 0x8000 ) != 0 && nmb_header.ancount > 0 )
-		{
-			/* Find the NB/IP fields which directly follow
-			 * the name.
-			 */
-			const U8 *name_end;
-
-			name_end = memchr ( buffer + sizeof ( nmb_header ), 0, n - sizeof ( nmb_header ) );
-			if ( name_end == NULL )
-				goto out;
-
-			for ( i = ( name_end - buffer ) + 1;
-				  i < n - (S32)sizeof ( query_tail ); i++ )
-			{
-				if ( memcmp ( &buffer[i], query_tail, sizeof ( query_tail ) ) == SAME )
-				{
-					S32 start;
-
-					SHOWMSG ( "found a response" );
-
-					/* This should be the start of the interesting bits;
-					 * we skip the NB/IP fields and the TTL field.
-					 */
-					start = i + sizeof ( query_tail ) + sizeof ( S32 );
-					if ( start <= n - (S32)sizeof ( U16 ) )
-					{
-						U16 data_length;
-
-						/* Get the data length. */
-						memcpy ( &data_length, &buffer[start], 2 );
-						start += 2;
-
-						SHOWVALUE ( data_length );
-
-						if ( data_length > 0 && start + data_length <= n )
-						{
-							S32 number_of_names;
-
-							number_of_names = buffer[start++];
-
-							SHOWVALUE ( number_of_names );
-
-							if ( number_of_names > 0 && number_of_names <= ( data_length - 1 ) / 18 )
-							{
-								CONST_STR server_name_record	= NULL;
-								CONST_STR workgroup_name_record = NULL;
-								CONST_STR s;
-								U16		  flags;
-								S32		  type;
-								S32		  j, l;
-
-								for ( j = 0;
-									  j < number_of_names && ( server_name_record == NULL || workgroup_name_record == NULL );
-									  j++ )
-								{
-									l = 15;
-
-									s = (STR)&buffer[start];
-									start += l;
-
-									/* Remove padding. */
-									while ( l > 0 && s[l - 1] == ' ' )
-										l--;
-
-									type = buffer[start++];
-
-									memcpy ( &flags, &buffer[start], 2 );
-									start += 2;
-
-#if DEBUG
-									{
-										char name_copy[20];
-
-										if ( l > (S32)( sizeof ( name_copy ) - 1 ) )
-											l = sizeof ( name_copy ) - 1;
-
-										memcpy ( name_copy, s, l );
-										name_copy[l] = '\0';
-
-										D ( ( "name='%s', len=%ld, type=%ld, flags=0x%04lx", name_copy, l, type, flags ) );
-									}
-#endif /* DEBUG */
-
-									/* Not a group name, and name is active? */
-									if ( ( flags & 0x8400 ) == 0x0400 )
-									{
-										if ( type == 0x00 ) /* workstation/redirector */
-										{
-											if ( server_name_record == NULL )
-											{
-												server_name_record = s;
-
-												if ( server_name != NULL && server_name_size > 0 )
-												{
-													if ( l > server_name_size )
-														l = server_name_size;
-
-													memcpy ( server_name, s, l );
-													server_name[l] = '\0';
-
-													D ( ( "server name is '%s'", server_name ) );
-												}
-
-												result = OK;
-											}
-										}
-									}
-									/* Group name, and name is active? */
-									else if ( ( flags & 0x8400 ) == 0x8400 )
-									{
-										if ( type == 0x00 ) /* workstation/redirector */
-										{
-											if ( workgroup_name_record == NULL )
-											{
-												workgroup_name_record = s;
-
-												if ( workgroup_name != NULL && workgroup_name_size > 0 )
-												{
-													if ( l > workgroup_name_size )
-														l = workgroup_name_size;
-
-													memcpy ( workgroup_name, s, l );
-													workgroup_name[l] = '\0';
-
-													D ( ( "workgroup name is '%s'", workgroup_name ) );
-												}
-
-												result = OK;
-											}
-										}
-									}
-								}
-							}
-						}
-						else
-						{
-							SHOWMSG ( "too much data" );
-						}
-					}
-					else
-					{
-						SHOWMSG ( "nothing useful in there" );
-					}
-
-					break;
-				}
-			}
-		}
-	}
-	else
-	{
-		D ( ( "didn't receive anything useful (n=%ld)", n ) );
-	}
-
-out:
-
-	if ( sock_fd >= 0 )
-		CloseSocket ( sock_fd );
-
-	PROFILE_ON ();
-
-	RETURN ( result );
-	return ( result );
-}
-
-/****************************************************************************/
-
 /* Send a disk change notification message which will be picked up
  * by all applications that listen for this kind of event, e.g.
  * Workbench.
@@ -3915,44 +3344,15 @@ map_errno_to_ioerr ( S32 error )
 			{ EUSERS, ERROR_TASK_TABLE_FULL },			  /* Too many users */
 			{ EXDEV, ERROR_NOT_IMPLEMENTED },			  /* Cross-device link */
 
-			{ error_invalid_netbios_session, ERROR_BUFFER_OVERFLOW },
-			{ error_message_exceeds_buffer_size, ERROR_BUFFER_OVERFLOW },
-			{ error_invalid_buffer_format, ERROR_BAD_NUMBER },
-			{ error_data_exceeds_buffer_size, ERROR_BUFFER_OVERFLOW },
-			{ error_invalid_parameter_size, ERROR_BAD_NUMBER },
-			{ error_server_setup_incomplete, ERROR_INVALID_COMPONENT_NAME },
-			{ error_server_connection_invalid, ERROR_INVALID_COMPONENT_NAME },
-			{ error_smb_message_signature_missing, ERROR_BAD_STREAM_NAME },
-			{ error_smb_message_too_short, ERROR_BAD_STREAM_NAME },
-			{ error_smb_message_invalid_command, ERROR_BAD_STREAM_NAME },
-			{ error_smb_message_invalid_word_count, ERROR_BAD_STREAM_NAME },
-			{ error_smb_message_invalid_byte_count, ERROR_BAD_STREAM_NAME },
-			{ error_looping_in_find_next, ERROR_TOO_MANY_LEVELS },
-			{ error_invalid_directory_size, ERROR_BAD_NUMBER },
-			{ error_session_request_failed, ERROR_INVALID_COMPONENT_NAME },
-			{ error_unsupported_dialect, ERROR_BAD_NUMBER },
-
 			{ -1, -1 } };
 
-#if DEBUG
-	S32 original_error = error;
-#endif /* DEBUG */
-
-	S32 result = ERROR_ACTION_NOT_KNOWN;
+	S32 result;
 	S32 i;
 
 	ENTER ();
 
-	/* Try our best to translate the SMB error class and code into a POSIX
-	 * error code...
-	 */
-	if ( error == error_check_smb_error )
-	{
-		S32 error_class = ( (struct smb_server *)ServerData )->rcls;
-		S32 error_code	= ( (struct smb_server *)ServerData )->err;
-
-		error = smb_errno ( error_class, error_code );
-	}
+	error = smba_error_to_errno ( ServerData, error );
+	result = smba_error_to_ioerr ( error );
 
 	for ( i = 0; map_posix_to_amigados[i][0] != -1; i++ )
 	{
@@ -3969,23 +3369,8 @@ map_errno_to_ioerr ( S32 error )
 
 		Fault ( result, NULL, amigados_error_text, sizeof ( amigados_error_text ) );
 
-		if ( original_error == error_check_smb_error )
-		{
-			S32 error_class = ( (struct smb_server *)ServerData )->rcls;
-			S32 error_code	= ( (struct smb_server *)ServerData )->err;
-			STR smb_class_name;
-			STR smb_code_text;
-
-			smb_translate_error_class_and_code ( error_class, error_code, &smb_class_name, &smb_code_text );
-
-			D ( ( "Translated SMB %ld/%ld (%s/%s) -> POSIX %ld (%s) -> AmigaDOS error %ld (%s)", error_class, error_code,
-				  smb_class_name, smb_code_text, error, posix_strerror ( error ), result, amigados_error_text ) );
-		}
-		else
-		{
-			D ( ( "Translated POSIX %ld (%s) -> AmigaDOS error %ld (%s)", error, posix_strerror ( error ), result,
-				  amigados_error_text ) );
-		}
+		D ( ( "Translated error %ld (%s) -> AmigaDOS error %ld (%s)", error, posix_strerror ( error ), result,
+			  amigados_error_text ) );
 	}
 #endif /* DEBUG */
 
@@ -4426,7 +3811,7 @@ static BOOL
 setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR username, STR opt_password,
 		BOOL opt_change_username_case, BOOL opt_change_password_case, CONST_STR opt_clientname, CONST_STR opt_servername,
 		S32 opt_cachesize, S32 opt_cache_tables, S32 opt_max_transmit, S32 opt_timeout, LONG * opt_time_zone_offset,
-		LONG * opt_dst_offset, BOOL opt_raw_smb, BOOL opt_unicode, BOOL opt_prefer_core_protocol,
+		LONG * opt_dst_offset, BOOL opt_raw_smb, BOOL opt_unicode, CONST_STR opt_protocol,
 		BOOL opt_session_setup_delay_unicode, BOOL opt_write_behind, S32 opt_smb_request_write_threshold,
 		S32 opt_smb_request_read_threshold, BOOL opt_scatter_gather, BOOL opt_tcp_no_delay, S32 opt_socket_receive_buffer_size,
 		S32 opt_socket_send_buffer_size, CONST_STR device_name, CONST_STR volume_name, BOOL opt_add_volume,
@@ -4435,7 +3820,6 @@ setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR user
 	BOOL					  result = FALSE;
 	struct DosList *		  dl;
 	S32						  error			  = 0;
-	S32						  smb_error_class = 0, smb_error = 0;
 	CONST_STR				  actual_volume_name;
 	S32						  actual_volume_name_len;
 	char					  name[MAX_FILENAME_LEN + 1];
@@ -4645,12 +4029,44 @@ setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR user
 
 	memset ( &par, 0, sizeof ( par ) );
 
-	if ( smba_start ( service, workgroup, username, opt_password, opt_clientname, opt_servername, opt_cachesize,
-					  opt_cache_tables, opt_max_transmit, opt_timeout, opt_raw_smb, opt_unicode, opt_prefer_core_protocol,
-					  CaseSensitive, opt_session_setup_delay_unicode, opt_write_behind, opt_smb_request_write_threshold,
-					  opt_smb_request_read_threshold, opt_scatter_gather, opt_tcp_no_delay, opt_socket_receive_buffer_size,
-					  opt_socket_send_buffer_size, &error, &smb_error_class, &smb_error, &par, &ServerData )
-		 < 0 )
+#ifdef SMBFS_HAVE_SMB2
+	{
+		enum smba_smb2_start_result smb2_result;
+
+		BOOL automatic;
+		BOOL smb2_compatible;
+
+		automatic = Stricmp ( opt_protocol, "AUTO" ) == SAME;
+		smb2_compatible = opt_raw_smb && opt_unicode;
+
+		if ( ( automatic ) || ( Stricmp ( opt_protocol, "SMB2" ) == SAME ) )
+		{
+			if ( smb2_compatible )
+			{
+				smb2_result = smba_start_smb2 ( service, workgroup, username, opt_password, opt_clientname,
+											   opt_timeout, automatic, &par, &ServerData );
+
+				if ( smb2_result == SMBA_SMB2_FAILED )
+				{
+					goto out;
+				}
+			}
+			else if ( ! automatic )
+			{
+				report_error ( "SMB2 requires direct TCP and Unicode." );
+
+				goto out;
+			}
+		}
+	}
+#endif
+
+	if ( ( ! ServerData )
+	  && ( smba_start ( service, workgroup, username, opt_password, opt_clientname, opt_servername, opt_cachesize,
+						opt_cache_tables, opt_max_transmit, opt_timeout, opt_raw_smb, opt_unicode, Stricmp ( opt_protocol, "NT1" ) != SAME,
+						CaseSensitive, opt_session_setup_delay_unicode, opt_write_behind, opt_smb_request_write_threshold,
+						opt_smb_request_read_threshold, opt_scatter_gather, opt_tcp_no_delay, opt_socket_receive_buffer_size,
+						opt_socket_send_buffer_size, &error, &par, &ServerData ) < 0 ) )
 	{
 		goto out;
 	}
@@ -6309,7 +5725,7 @@ Action_DeleteObject ( const struct MsgPort * user, struct Lock * parent, CONST_P
 		goto out;
 	}
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -6372,11 +5788,7 @@ Action_DeleteObject ( const struct MsgPort * user, struct Lock * parent, CONST_P
 		{
 			S32 translated_error;
 
-			if ( error == error_check_smb_error )
-				translated_error
-					= smb_errno ( ( (struct smb_server *)ServerData )->rcls, ( (struct smb_server *)ServerData )->err );
-			else
-				translated_error = error;
+			translated_error = smba_error_to_errno ( ServerData, error );
 
 			D ( ( "that didn't work (error=%ld)", translated_error ) );
 
@@ -6493,7 +5905,7 @@ Action_CreateDir ( const struct MsgPort * user, struct Lock * parent, CONST_PTR 
 		goto out;
 	}
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -6620,7 +6032,7 @@ Action_LocateObject ( const struct MsgPort * user, struct Lock * parent, CONST_P
 		goto out;
 	}
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -6644,7 +6056,7 @@ Action_LocateObject ( const struct MsgPort * user, struct Lock * parent, CONST_P
 		goto out;
 	}
 
-	if ( ( ln->ln_File->dirent.attr & SMB_FILE_ATTRIBUTE_DIRECTORY ) != 0 )
+	if ( smba_is_directory ( ln->ln_File ) )
 		ln->ln_FileLock->fl_Access = SHARED_LOCK;
 
 	error = check_access_mode_collision ( ln->ln_FullName, ln->ln_FileLock->fl_Access );
@@ -7007,7 +6419,7 @@ Action_SetProtect ( const struct MsgPort * user, struct Lock * parent, CONST_PTR
 		goto out;
 	}
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -7171,7 +6583,7 @@ Action_RenameObject ( const struct MsgPort * user, struct Lock * source_lock, CO
 		goto out;
 	}
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -7206,7 +6618,7 @@ Action_RenameObject ( const struct MsgPort * user, struct Lock * source_lock, CO
 		goto out;
 	}
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -7463,7 +6875,7 @@ Action_ExamineObject ( const struct MsgPort * user, struct Lock * lock, struct F
 			name	 = get_base_name ( ln->ln_FullName, strlen ( ln->ln_FullName ) );
 			name_len = strlen ( name );
 
-			if ( ! ServerData->server.unicode_enabled )
+			if ( ! smba_uses_unicode ( ServerData ) )
 			{
 				if ( name_len >= (S32)sizeof ( translated_name ) )
 				{
@@ -7736,7 +7148,7 @@ dir_scan_callback_func_exnext ( struct FileInfoBlock * fib, S32 unused_fpos, S32
 
 	name_len = strlen ( name );
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		if ( name_len >= (S32)sizeof ( translated_name ) )
 		{
@@ -8057,7 +7469,7 @@ dir_scan_callback_func_exall ( struct ExAllContext * ec, S32 current_pos, S32 ne
 
 	name_len = strlen ( name );
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		if ( name_len >= (S32)sizeof ( translated_name ) )
 		{
@@ -8564,7 +7976,7 @@ Action_ExamineAll ( const struct MsgPort * last_user, struct Lock * lock, U8 * b
 	 * in reading anything at all, this means that we have to
 	 * throw in the towel...
 	 */
-	if ( eac->eac_Entries == 0 && (S32)ec.ec_Control->eac_LastKey == -1 )
+	if ( eac->eac_Entries == 0 && ( eof || (S32)ec.ec_Control->eac_LastKey == -1 ) )
 	{
 		SHOWMSG ( "nothing more to be read" );
 
@@ -8720,7 +8132,7 @@ Action_Find ( const struct MsgPort * user, S32 action, struct FileHandle * fh, s
 		goto out;
 	}
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -8764,11 +8176,7 @@ Action_Find ( const struct MsgPort * user, S32 action, struct FileHandle * fh, s
 		{
 			S32 translated_error;
 
-			if ( error == error_check_smb_error )
-				translated_error
-					= smb_errno ( ( (struct smb_server *)ServerData )->rcls, ( (struct smb_server *)ServerData )->err );
-			else
-				translated_error = error;
+			translated_error = smba_error_to_errno ( ServerData, error );
 
 			if ( translated_error == ENOENT )
 			{
@@ -9475,7 +8883,7 @@ Action_SetDate ( const struct MsgPort * user, struct Lock * parent, CONST_PTR bc
 		goto out;
 	}
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -9622,7 +9030,7 @@ Action_ExamineFH ( struct FileNode * fn, struct FileInfoBlock * fib, S32 * error
 	name	 = get_base_name ( fn->fn_FullName, strlen ( fn->fn_FullName ) );
 	name_len = strlen ( name );
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		if ( name_len >= (S32)sizeof ( translated_name ) )
 		{
@@ -9908,7 +9316,7 @@ Action_FHFromLock ( struct FileHandle * fh, struct Lock * fl, S32 * error_ptr )
 	D ( ( "lock on '%s'", escape_name ( ln->ln_FullName ) ) );
 
 	/* Is this a directory and not a file? */
-	if ( ( ln->ln_File->dirent.attr & SMB_FILE_ATTRIBUTE_DIRECTORY ) != 0 )
+	if ( smba_is_directory ( ln->ln_File ) )
 	{
 		SHOWMSG ( "this is not a lock for a file" );
 
@@ -10138,7 +9546,7 @@ Action_ChangeMode ( const struct MsgPort * user, S32 type, PTR object, S32 new_m
 		name	 = ln->ln_FullName;
 		old_mode = fl->fl_Access;
 
-		if ( ( new_mode == EXCLUSIVE_LOCK ) && ( ( ln->ln_File->dirent.attr & SMB_FILE_ATTRIBUTE_DIRECTORY ) != 0 ) )
+		if ( ( new_mode == EXCLUSIVE_LOCK ) && ( smba_is_directory ( ln->ln_File ) ) )
 		{
 			error = ERROR_OBJECT_WRONG_TYPE;
 			goto out;
@@ -10347,7 +9755,7 @@ Action_SetComment ( const struct MsgPort * user, struct Lock * parent, CONST_PTR
 		goto out;
 	}
 
-	if ( ! ServerData->server.unicode_enabled )
+	if ( ! smba_uses_unicode ( ServerData ) )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -10575,7 +9983,7 @@ make_examine_data ( struct PRIVATE_ExamineDirContext *context, CONST_STR name, c
 		return ( NULL );
 	}
 
-	if ( ! root && ! ServerData->server.unicode_enabled )
+	if ( ! root && ! smba_uses_unicode ( ServerData ) )
 	{
 		memcpy ( translated, name, length + 1 );
 		*error = translate_smb_name_to_amiga_name ( translated, length, sizeof ( translated ) );
@@ -10813,7 +10221,7 @@ examine_directory ( const struct MsgPort *user, struct PRIVATE_ExamineDirContext
 
 	node = (struct LockNode *)context->ReferenceLock->fl_Key;
 
-	if ( ( node->ln_File->dirent.attr & SMB_FILE_ATTRIBUTE_DIRECTORY ) == 0 )
+	if ( ! smba_is_directory ( node->ln_File ) )
 	{
 		*error = ERROR_OBJECT_WRONG_TYPE;
 		goto finish;
@@ -10954,11 +10362,9 @@ static void
 file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR service_name )
 {
 	struct Process * this_process				 = (struct Process *)FindTask ( NULL );
-	BOOL			 check_for_netbios_keepalive = FALSE;
+	BOOL			 check_for_server_activity = FALSE;
 	BOOL			 sign_off					 = FALSE;
 	S32				 old_priority				 = 0;
-	fd_set			 read_fds;
-	S32				 server_fd;
 	ULONG			 signal_mask;
 	ULONG			 signals;
 	BOOL			 done;
@@ -11058,108 +10464,17 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 	signal_mask = SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_D | SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_F
 				  | ( 1UL << FileSystemPort->mp_SigBit ) | ( 1UL << TimerPort->mp_SigBit );
 
-	FD_ZERO ( &read_fds );
-
 #if defined( __NEWLIB__ )
 	finish_cli_mount ( TRUE );
 #endif
 
 	do
 	{
-		/* If the server is currently connected, check if it has sent
-		 * a NetBIOS "keep alive" message and deal with it.
-		 */
-		if ( check_for_netbios_keepalive && ( server_fd = ServerData->server.mount_data.fd ) >= 0 )
+		signals = signal_mask;
+
+		if ( check_for_server_activity && smba_wait_for_server ( ServerData, &signals ) )
 		{
-			S32 n;
-
-			/* We want to know if this socket has readable data for us. */
-			FD_SET ( server_fd, &read_fds );
-
-			signals = signal_mask;
-
-			/* Wait for the server to send something, a signal to be received
-			 * or the next file system packet to arrive.
-			 */
-			PROFILE_OFF ();
-
-			n = WaitSelect ( server_fd + 1, &read_fds, NULL, NULL, NULL, &signals );
-
-			PROFILE_ON ();
-
-			if ( n > 0 )
-			{
-				S32 num_bytes;
-				U8	data[4];
-				S32 error;
-
-				/* We need to pick up everything that might be waiting to be
-				 * read, but we need to stop reading from the socket as soon
-				 * as there is no further data.
-				 */
-				while ( TRUE )
-				{
-					/* Throw away what's waiting to be read. */
-					num_bytes = smb_discard_netbios_frames ( &ServerData->server, server_fd, &error );
-					if ( num_bytes != -1 )
-					{
-						S32 non_blocking_io;
-
-						SHOWMSG ( "checking for more data..." );
-
-						PROFILE_OFF ();
-
-						non_blocking_io = TRUE;
-						IoctlSocket ( server_fd, FIONBIO, &non_blocking_io );
-
-						/* If there's what might be one NetBIOS header worth
-						 * of data waiting to be read, keep going.
-						 */
-						num_bytes = recv ( server_fd, data, sizeof ( data ), MSG_PEEK );
-						if ( num_bytes < 0 )
-							error = errno;
-
-						non_blocking_io = FALSE;
-						IoctlSocket ( server_fd, FIONBIO, &non_blocking_io );
-
-						PROFILE_ON ();
-
-						if ( num_bytes > 0 )
-						{
-							D ( ( "there's probably something waiting to be read... (%ld bytes)", num_bytes ) );
-							continue;
-						}
-
-						SHOWMSG ( "no more data's waiting" );
-					}
-
-					/* If we ran into trouble we might want to shut down
-					 * the server connection...
-					 */
-					if ( num_bytes < 0 && error != EWOULDBLOCK )
-					{
-						D ( ( "picked up trouble (error=%ld)", error ) );
-
-						smb_check_server_connection ( &ServerData->server, error );
-					}
-
-					SHOWMSG ( "and were'done here" );
-					break;
-				}
-			}
-
-			D ( ( "signals = 0x%08lx", signals ) );
-
-			/* We don't want to call FD_ZERO() on each loop
-			 * count because it is costly. This is why we
-			 * clear the socket which we previously used on
-			 * WaitSelect(), just in case the next loop
-			 * iteration may end up changing the value of
-			 * ServerData->server.mount_data.fd.
-			 */
-			FD_CLR ( server_fd, &read_fds );
-
-			check_for_netbios_keepalive = FALSE;
+			check_for_server_activity = FALSE;
 
 			TimerRequest->tr_node.io_Command				   = TR_ADDREQUEST;
 			SMBFS_TIMER_SECONDS ( TimerRequest->tr_time )	   = 10;
@@ -11180,15 +10495,15 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 			PROFILE_ON ();
 		}
 
-		/* Schedule an NetBIOS keep alive check? */
+		/* Schedule a server activity check. */
 		if ( signals & ( 1UL << TimerPort->mp_SigBit ) )
 		{
-			SHOWMSG ( "scheduling a check for NetBIOS keep alive messages" );
+			SHOWMSG ( "scheduling a server activity check" );
 
 			WaitIO ( (struct IORequest *)TimerRequest );
 			TimerTicking = FALSE;
 
-			check_for_netbios_keepalive = TRUE;
+			check_for_server_activity = TRUE;
 		}
 
 		/* Stop the file system? */
@@ -11568,7 +10883,7 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 							res1 = DOSFALSE;
 							res2 = ERROR_NO_DISK;
 						}
-						else if ( smb_proc_flush ( &ServerData->server, &res2 ) < 0 )
+						else if ( smba_flush ( ServerData, &res2 ) < 0 )
 						{
 							res1 = DOSFALSE;
 							res2 = map_errno_to_ioerr ( res2 );

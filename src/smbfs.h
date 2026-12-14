@@ -156,8 +156,6 @@ extern S32 h_errno;
 
 /****************************************************************************/
 
-extern S32 BroadcastNameQuery(CONST_STR name, CONST_STR scope, U8 *address);
-extern S32 SendNetBIOSStatusQuery(struct sockaddr_in sox,STR server_name,S32 server_name_size,STR workgroup_name,S32 workgroup_name_size);
 extern S32 compare_names(CONST_STR a,CONST_STR b);
 extern S32 get_time_zone_delta(void);
 extern STR posix_strerror(S32 error);

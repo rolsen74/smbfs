@@ -3,16 +3,18 @@
 .DEFAULT_GOAL := archive
 
 LHA ?= lha
+STRIP ?= ppc-amigaos-strip
 
 include makefile
 
 .PHONY: archive clean-archive
-archive: bin/smbfs LICENSE documentation/smbfs.doc documentation/history.doc
+archive: bin/smbfs LICENSE documentation/smbfs.doc documentation/history.doc $(SMB2_NOTICES)
 	@set -e; \
 		stage=$$(mktemp -d obj/package.XXXXXX); \
 		trap 'rm -rf "$$stage"' EXIT; \
 		mkdir "$$stage/smbfs"; \
-		cp bin/smbfs LICENSE documentation/smbfs.doc documentation/history.doc "$$stage/smbfs/"; \
+		$(STRIP) -o "$$stage/smbfs/smbfs" bin/smbfs; \
+		cp LICENSE documentation/smbfs.doc documentation/history.doc $(SMB2_NOTICES) "$$stage/smbfs/"; \
 		(cd "$$stage" && $(LHA) -co5 smbfs.lha smbfs); \
 		mv "$$stage/smbfs.lha" smbfs.lha
 

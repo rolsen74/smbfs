@@ -1,7 +1,7 @@
 # Working in this repository
 
-This repository continues Olaf Barthel's SMBFS, an SMBv1/CIFS filesystem
-for AmigaOS. Use the original `source_code/` tree at commit `fba8b8b` as
+This repository continues Olaf Barthel's SMBFS network filesystem for
+AmigaOS. It supports SMB1/CIFS and SMB2. Use the original `source_code/` tree at commit `fba8b8b` as
 the reference for original behavior. Keep the Shell and Workbench entry
 points, AmigaDOS packet handling, mount lifecycle, and file operations
 compatible when changing the build or refactoring the source.
@@ -14,12 +14,19 @@ the corresponding Amiga libraries, interfaces, and devices.
 
 EGM artifact directory: docs/
 
-- Source and headers are in `src/`. Keep SMB packet handling in
-  `proc.c` and `sock.c`, share operations in `smb_abstraction.c`, and
-  AmigaDOS filesystem handling in `main.c`.
+- Keep the SMB1 backend, its transport, and its wire-format headers in
+  `src/smb1/`. The shared backend interface is `src/smb_abstraction.h`.
+  Keep its server and file handles opaque to the AmigaDOS handler.
+- Keep the AmigaDOS handler and file vectors in `src/main.c` and
+  `src/filesystem_vectors.c`. Both packet and vector entry points use
+  the shared handler and backend interface.
+- Keep the libsmb2 adapter in `src/smb2/` and backend dispatch in
+  `src/smb_backend.c`. The AmigaOS 4 libsmb2 sources are bundled in
+  `src/smb2/libsmb2/`. Preserve their upstream notices and put build
+  outputs under `obj/`.
 - Compiled executables go in `bin/`. Objects and dependencies go in
   `obj/`. The user manual and release history are in `documentation/`.
-- Use the byte-order helpers in `src/include/smb/` for wire fields.
+- Use the byte-order helpers in `src/smb1/` for wire fields.
   Check packet bounds, integer conversions, and ownership at the protocol
   and AmigaDOS boundaries.
 

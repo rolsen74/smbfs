@@ -1,10 +1,10 @@
-# A SMB file system wrapper for AmigaOS, using the AmiTCP V3 API
+# A SMB file system wrapper for AmigaOS
 
 ## 1. What is it?
 
 This document describes the **smbfs** program, which implements an *SMB* file system for AmigaOS.
 
-This file system can be used to access files made available by file servers which implement the *SMBv1* protocol (*SMBv1* is also called *CIFS*, which stands for *Common Internet File System*), such as *Microsoft Windows* or any other platform which supports the free *Samba* product.
+SMBFS mounts SMB 2.1, SMB 2.0.2, and SMB1 (CIFS) shares from file servers such as Windows, Samba, and NAS devices.
 
 These files can be accessed using shell commands such as `List`, the *Workbench* or utilities such as *Directory Opus* as if the file server were a local disk drive.
 
@@ -15,7 +15,7 @@ You may find **smbfs** useful if you want to access a NAS (*network-attached sto
 
 You need a TCP/IP stack that supports the *AmiTCP V3* API, such as *Miami*, the original free *AmiTCP 3.0* release, *AmiTCP 4.x*, *Miami Deluxe*, *AmiTCP Genesis* or *Roadshow* and the obligatory networking gear. All these items need to be in good shape and properly configured.
 
-Most important, you need a computer which offers file sharing services using the *SMBv1* protocol (instead of being referred to as *SMBv1*, it may be called *CIFS*, too).
+You need a server that offers a share over SMB 2.1, SMB 2.0.2, or SMB1. The standard build tries SMB2 first by default. See [the protocol options](#546-protocolk) for when it retries with SMB1.
 
 It often helps to have *Samba* installed on your Amiga, too, as this can aid in tracking down bugs and obtaining information which **smbfs** cannot obtain all by itself.
 
@@ -464,15 +464,15 @@ Please note that the transmission buffer size you asked for may not be accepted 
 
 #### 5.4.6. `PROTOCOL/K`
 
-The **smbfs** program talks to the file server using a protocol called **SMBv1**, using commands and data structures described by the **Common Internet File System** documentation.
+- `PROTOCOL=AUTO` is the standard build's default. Over direct TCP with Unicode enabled, SMBFS offers SMB 2.1 and SMB 2.0.2 and the server selects a dialect. SMBFS opens a new SMB1 connection only if the server explicitly rejects SMB2 dialect negotiation. A timeout, rejected login, or unavailable share is reported without switching protocols. With `NETBIOS` or `UNICODE=OFF`, AUTO uses SMB1 from the start.
+- `PROTOCOL=SMB2` requires SMB 2.1 or SMB 2.0.2.
+- `PROTOCOL=CORE` and `PROTOCOL=NT1` select SMB1. Use one of these for an SMB1 server that closes the connection without replying to SMB2 negotiation. `CORE` is the default in the SMB1-only build.
 
-There are several versions of the **SMBv1** protocol in use, and depending upon how old the server software is, **smbfs** may not work well with the file server.
+```text
+smbfs SERVICE=//nas/share DEVICE=NAS
+```
 
-It may help if you change the protocol level which the **smbfs** program uses. The default is `PROTOCOL=core` which should work well enough with *SMB* server software available before 2009, and which is particularly suited for use with the *Samba* server software. How do you know if the *Samba* server software is being used? Unless you are connecting to a *Microsoft Windows* server, you can practically assume that *Samba* will provide the shared network file system.
-
-The alternative is `PROTOCOL=nt1` which might provide better compatibility and performance with *Microsoft Windows* systems.
-
-When in doubt, stick with `PROTOCOL=core`.
+Set `PROTOCOL` on the Shell command line or as a Workbench tool type. If you omit it, SMBFS uses the `smbfs_protocol` environment variable when set, then the build default. SMB2 uses NTLM authentication over direct TCP, ignores SMB1-specific tuning options, and exposes names to AmigaDOS in Latin-1. Reopen the mount after an established SMB2 connection drops.
 
 #### 5.4.7. `SESSIONSETUP/K`
 
@@ -660,6 +660,19 @@ Or via e-mail:
 If you want to submit a bug report or an enhancement request, please enclose sufficient information to allow me to make sense of the problem. That includes debugging logs produced using the `DEBUG` and `DEBUGFILE` options.
 
 ## 10. Source code
+
+### Building for AmigaOS 4
+
+With the PowerPC AmigaOS 4 toolchain and newlib installed, build the executable and archive from the repository root:
+
+```sh
+make
+make -f makefile_archive
+```
+
+The build compiles the bundled [libsmb2](https://github.com/sahlberg/libsmb2) AmigaOS 4 sources in `src/smb2/libsmb2/` and links them statically. The import uses upstream revision `6923153c5ee8feb054649b1dbd02d5d70c24e33b`. Upstream notices are in [COPYING](src/smb2/libsmb2/COPYING) and [LICENCE-LGPL-2.1.txt](src/smb2/libsmb2/LICENCE-LGPL-2.1.txt).
+
+Use `make SMB2=0` for an SMB1-only build, or set `SMB2_SDK` to an external AmigaOS 4 libsmb2 tree containing `include/smb2/` and `lib/bin/libsmb2.a`. Pass the same option when building the archive.
 
 **smbfs** is distributed under the terms of the GNU General Public License (version 2). The inherited Sharity-Light code was distributed under GPL version 2. Files that explicitly allow later GPL versions retain that grant. See [LICENSE](LICENSE) for the distribution license. The source code should have accompanied this program; if it hasn't, please contact the author for a copy.
 
