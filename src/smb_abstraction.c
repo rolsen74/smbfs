@@ -2869,6 +2869,10 @@ smba_start(
 			report_error("Could not connect to server '%s' (%ld/%ld, %s/%s).",
 				server,(*smb_error_class_ptr),(*smb_error_ptr),smb_class_name,smb_code_text);
 		}
+		else if ( ( *error_ptr == ETIMEDOUT ) || ( *error_ptr == EWOULDBLOCK ) )
+		{
+			report_error ( "Connection to server '%s' timed out after %ld seconds.", server, SMB_STARTUP_RETRY_SECONDS );
+		}
 		else
 		{
 			report_error("Could not connect to server '%s' (%ld, %s).",

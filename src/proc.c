@@ -125,7 +125,7 @@
 /*****************************************************************************/
 
 static void smb_printerr ( S32 class, S32 num );
-static S32	smb_proc_reconnect ( struct smb_server * server, S32 * error_ptr );
+static S32	smb_proc_reconnect ( struct smb_server * server, S32 timeout, S32 * error_ptr );
 
 /*****************************************************************************/
 
@@ -1100,7 +1100,7 @@ smb_retry ( struct smb_server * server )
 	if ( server->dont_retry )
 		goto out;
 
-	if ( smb_proc_reconnect ( server, &ignored_error ) < 0 )
+	if ( smb_proc_reconnect ( server, server->timeout, &ignored_error ) < 0 )
 	{
 		SHOWMSG ( "smb_proc_reconnect failed" );
 
@@ -4151,7 +4151,7 @@ struct smb_prots
 };
 
 static S32
-smb_proc_reconnect ( struct smb_server * server, S32 * error_ptr )
+smb_proc_reconnect ( struct smb_server * server, S32 timeout, S32 * error_ptr )
 {
 	static const struct smb_prots prots[] = {
 		{ PROTOCOL_CORE, "PC NETWORK PROGRAM 1.0" },	  /* Core Protocol */
@@ -4201,7 +4201,7 @@ smb_proc_reconnect ( struct smb_server * server, S32 * error_ptr )
 	S32		   packet_size;
 	S32		   enable_unicode = 0;
 
-	result = smb_connect ( server, error_ptr );
+	result = smb_connect ( server, timeout, error_ptr );
 	if ( result < 0 )
 	{
 		SHOWMSG ( "could not connect to server" );
@@ -4961,23 +4961,79 @@ out:
 	return result;
 }
 
-/* smb_proc_reconnect: server->transmit_buffer is allocated with
- * server->max_buffer_size bytes if and only if we return >= 0
- */
+/* A startup timeout can occur while the network or server is coming up. */
 S32
 smb_proc_connect ( struct smb_server * server, S32 * error_ptr )
 {
+	const U64 retry_pause_us = 200000;
+	U64 deadline;
+	U64 now;
+	U64 attempt_us;
+	S32 timeout;
 	S32 result;
 
-	result = smb_proc_reconnect ( server, error_ptr );
+	timeout = server->timeout > 0 ? server->timeout : 5;
+	attempt_us = (U64)timeout * 1000000;
+	result = -1;
+
+	now = get_uptime_microseconds ();
+	deadline = now + (U64)SMB_STARTUP_RETRY_SECONDS * 1000000;
+
+	while ( now < deadline )
+	{
+		if ( SetSignal ( 0, 0 ) & SIGBREAKF_CTRL_C )
+		{
+			*error_ptr = EINTR;
+			break;
+		}
+
+		server->startup_deadline_us = min ( now + attempt_us, deadline );
+
+		result = smb_proc_reconnect ( server, timeout, error_ptr );
+
+		if ( ( result >= 0 ) || ( ( *error_ptr != ETIMEDOUT ) && ( *error_ptr != EWOULDBLOCK ) ) )
+		{
+			break;
+		}
+
+		smb_release ( server );
+
+		/* Identifiers and negotiated flags belong to the old connection. */
+		server->tid = 0;
+		server->server_uid = 0;
+		server->capabilities = 0;
+		server->security_mode = 0;
+
+		now = get_uptime_microseconds ();
+
+		if ( now + retry_pause_us >= deadline )
+		{
+			break;
+		}
+
+		SHOWMSG ( "Connection timed out. Retrying in 200 ms." );
+
+		Delay ( TICKS_PER_SECOND / 5 );
+
+		now = get_uptime_microseconds ();
+	}
+
+	server->startup_deadline_us = 0;
+
+	if ( result >= 0 )
+	{
+		/* Per-attempt deadlines set temporary socket timeouts during startup. */
+		result = smb_set_socket_timeout ( server, server->timeout, error_ptr );
+	}
 
 	if ( ( result < 0 ) && ( server->transmit_buffer != NULL ) )
 	{
 		free ( server->transmit_buffer );
+
 		server->transmit_buffer = NULL;
 	}
 
-	return result;
+	return ( result );
 }
 
 static void

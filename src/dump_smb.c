@@ -4349,6 +4349,9 @@ void
 dump_netbios_header(CONST_STR file_name,S32 line_number,const U8 *netbios_session_header,
 	const U8 *netbios_payload,S32 netbios_payload_size)
 {
+	if(dump_smb_stdout)
+		dump_smb_file = Output();
+
 	if(dump_smb_enabled)
 	{
 		U8 session_type = netbios_session_header[0];
@@ -4456,6 +4459,9 @@ dump_smb(CONST_STR file_name,S32 line_number,S32 is_raw_data,
 	CONST_PTR packet,S32 length,enum smb_packet_source_t smb_packet_source,
 	S32 max_buffer_size)
 {
+	if(dump_smb_stdout)
+		dump_smb_file = Output();
+
 	if(dump_smb_enabled)
 	{
 		if(is_raw_data)

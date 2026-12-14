@@ -98,12 +98,47 @@ smb_encode_smb_length (U8 * p, S32 len)
 
 /*****************************************************************************/
 
+static S32
+startup_time_left(const struct smb_server *server, struct timeval *tv)
+{
+	U64 now;
+	U64 remaining;
+
+	now = get_uptime_microseconds();
+
+	if (now >= server->startup_deadline_us)
+	{
+		errno = ETIMEDOUT;
+		return(-1);
+	}
+
+	remaining = server->startup_deadline_us - now;
+	tv->tv_sec = remaining / 1000000;
+	tv->tv_usec = remaining % 1000000;
+
+	return(0);
+}
+
+static S32
+apply_startup_timeout(const struct smb_server *server, S32 fd, S32 option)
+{
+	struct timeval tv;
+
+	if (server->startup_deadline_us == 0)
+		return(0);
+
+	if (startup_time_left(server, &tv) < 0)
+		return(-1);
+
+	return(setsockopt(fd, SOL_SOCKET, option, &tv, sizeof(tv)));
+}
+
 /* Attempt to receive all the incoming data, even if recv() returns only
  * parts of the total number of bytes requested. Returns the number of bytes
  * read or, in case of error, a negative number.
  */
 static INLINE S32
-receive_all(S32 fd, PTR _data, S32 len)
+receive_all(const struct smb_server *server, S32 fd, PTR _data, S32 len)
 {
 	U8 *data = _data;
 	S32 result = 0;
@@ -113,6 +148,9 @@ receive_all(S32 fd, PTR _data, S32 len)
 
 	for(;;)
 	{
+		if (apply_startup_timeout(server, fd, SO_RCVTIMEO) < 0)
+			return(-1);
+
 		PROFILE_OFF();
 
 		n = recv(fd, data, len, 0);
@@ -151,7 +189,7 @@ receive_all(S32 fd, PTR _data, S32 len)
  * requested, just like recv(), so we just play it safe here.
  */
 static INLINE S32
-send_all(S32 fd, CONST_PTR _data, S32 len)
+send_all(const struct smb_server *server, S32 fd, CONST_PTR _data, S32 len)
 {
 	const U8 *data = _data;
 	S32 result = 0;
@@ -161,6 +199,9 @@ send_all(S32 fd, CONST_PTR _data, S32 len)
 
 	while(len > 0)
 	{
+		if (apply_startup_timeout(server, fd, SO_SNDTIMEO) < 0)
+			return(-1);
+
 		PROFILE_OFF();
 
 		n = send(fd, (PTR)data, len, 0);
@@ -190,7 +231,7 @@ send_all(S32 fd, CONST_PTR _data, S32 len)
 
 /* A successful sendmsg() can leave part of either buffer unsent. */
 static S32
-send_frame(S32 sock_fd, CONST_PTR header, S32 header_length, CONST_PTR data, S32 data_length)
+send_frame(const struct smb_server *server, S32 sock_fd, CONST_PTR header, S32 header_length, CONST_PTR data, S32 data_length)
 {
 	struct msghdr msg;
 	struct iovec iov[2];
@@ -207,6 +248,9 @@ send_frame(S32 sock_fd, CONST_PTR header, S32 header_length, CONST_PTR data, S32
 	iov[1].iov_base = (PTR)data;
 	iov[1].iov_len = data_length;
 
+	if (apply_startup_timeout(server, sock_fd, SO_SNDTIMEO) < 0)
+		return(-1);
+
 	PROFILE_OFF();
 	result = sendmsg(sock_fd, &msg, 0);
 	PROFILE_ON();
@@ -221,7 +265,7 @@ send_frame(S32 sock_fd, CONST_PTR header, S32 header_length, CONST_PTR data, S32
 
 	if (result < header_length)
 	{
-		if (send_all(sock_fd, (const U8 *)header + result, header_length - result) < 0)
+		if (send_all(server, sock_fd, (const U8 *)header + result, header_length - result) < 0)
 			return -1;
 
 		sent = 0;
@@ -233,7 +277,7 @@ send_frame(S32 sock_fd, CONST_PTR header, S32 header_length, CONST_PTR data, S32
 
 	if (sent < data_length)
 	{
-		if (send_all(sock_fd, (const U8 *)data + sent, data_length - sent) < 0)
+		if (send_all(server, sock_fd, (const U8 *)data + sent, data_length - sent) < 0)
 			return -1;
 	}
 
@@ -259,7 +303,7 @@ smb_discard_netbios_frames(struct smb_server *server, S32 sock_fd, S32 * error_p
 	ASSERT( error_ptr != NULL );
 
 	/* Read the NetBIOS session header (rfc-1002, section 4.3.1) */
-	result = receive_all (sock_fd, netbios_session_buf, NETBIOS_HEADER_SIZE);
+	result = receive_all (server, sock_fd, netbios_session_buf, NETBIOS_HEADER_SIZE);
 	if (result < 0)
 	{
 		(*error_ptr) = errno;
@@ -327,7 +371,7 @@ smb_discard_netbios_frames(struct smb_server *server, S32 sock_fd, S32 * error_p
 			goto out;
 		}
 
-		result = receive_all (sock_fd, server->transmit_buffer, netbios_session_payload_size);
+		result = receive_all (server, sock_fd, server->transmit_buffer, netbios_session_payload_size);
 		if (result < 0)
 		{
 			(*error_ptr) = errno;
@@ -354,14 +398,14 @@ smb_discard_netbios_frames(struct smb_server *server, S32 sock_fd, S32 * error_p
 
 /* The caller can only consume a frame once all requested bytes are present. */
 static S32
-receive_exact(S32 sock_fd, PTR target, S32 length, S32 *error_ptr)
+receive_exact(const struct smb_server *server, S32 sock_fd, PTR target, S32 length, S32 *error_ptr)
 {
 	S32 result;
 
 	if (length == 0)
 		return 0;
 
-	result = receive_all(sock_fd, target, length);
+	result = receive_all(server, sock_fd, target, length);
 	if (result < 0)
 	{
 		(*error_ptr) = errno;
@@ -514,7 +558,7 @@ smb_receive_raw (
 
 	for (;;)
 	{
-		if (receive_exact(sock_fd, netbios_header, NETBIOS_HEADER_SIZE, error_ptr) < 0)
+		if (receive_exact(server, sock_fd, netbios_header, NETBIOS_HEADER_SIZE, error_ptr) < 0)
 			goto out;
 
 		length = smb_len(netbios_header);
@@ -560,7 +604,7 @@ smb_receive_raw (
 	split_read = want_header && command >= 0 && input_payload != NULL &&
 	             (U32)length > server->smb_read_threshold;
 	bytes_in_target = split_read && length >= 35 ? 33 : length;
-	if (receive_exact(sock_fd, target, bytes_in_target, error_ptr) < 0)
+	if (receive_exact(server, sock_fd, target, bytes_in_target, error_ptr) < 0)
 		goto out;
 
 	if (want_header && command >= 0)
@@ -570,7 +614,7 @@ smb_receive_raw (
 
 		if (split_read)
 		{
-			if (receive_exact(sock_fd, target + bytes_in_target,
+			if (receive_exact(server, sock_fd, target + bytes_in_target,
 			                  header_length - bytes_in_target, error_ptr) < 0)
 				goto out;
 
@@ -601,7 +645,7 @@ smb_receive_raw (
 
 				if (split_read)
 				{
-					if (receive_exact(sock_fd, target + bytes_in_target, 3, error_ptr) < 0)
+					if (receive_exact(server, sock_fd, target + bytes_in_target, 3, error_ptr) < 0)
 						goto out;
 
 					bytes_in_target += 3;
@@ -614,13 +658,13 @@ smb_receive_raw (
 
 			if (split_read)
 			{
-				if (receive_exact(sock_fd, target + bytes_in_target,
+				if (receive_exact(server, sock_fd, target + bytes_in_target,
 				                  data_offset - bytes_in_target, error_ptr) < 0 ||
-				    receive_exact(sock_fd, input_payload, data_count, error_ptr) < 0)
+				    receive_exact(server, sock_fd, input_payload, data_count, error_ptr) < 0)
 					goto out;
 
 				bytes_in_target = data_offset + data_count;
-				if (receive_exact(sock_fd, target + bytes_in_target,
+				if (receive_exact(server, sock_fd, target + bytes_in_target,
 				                  length - bytes_in_target, error_ptr) < 0)
 					goto out;
 			}
@@ -897,7 +941,25 @@ smb_release (struct smb_server *server)
 }
 
 S32
-smb_connect (struct smb_server *server, S32 * error_ptr)
+smb_set_socket_timeout (struct smb_server *server, S32 timeout, S32 *error_ptr)
+{
+	struct timeval tv;
+
+	tv.tv_sec = timeout;
+	tv.tv_usec = 0;
+
+	if (setsockopt(server->mount_data.fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) < 0 ||
+	    setsockopt(server->mount_data.fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) < 0)
+	{
+		(*error_ptr) = errno;
+		return(-1);
+	}
+
+	return(0);
+}
+
+S32
+smb_connect (struct smb_server *server, S32 timeout, S32 * error_ptr)
 {
 	S32 enabled = TRUE;
 	S32 result;
@@ -930,7 +992,7 @@ smb_connect (struct smb_server *server, S32 * error_ptr)
 		server->mount_data.fd));
 
 	/* Wait a certain time period for the connection attempt to succeed? */
-	if(server->timeout > 0)
+	if(timeout > 0)
 	{
 		S32 non_blocking_io;
 		struct timeval tv;
@@ -957,7 +1019,7 @@ smb_connect (struct smb_server *server, S32 * error_ptr)
 
 		memset(&tv,0,sizeof(tv));
 
-		tv.tv_sec = server->timeout;
+		tv.tv_sec = timeout;
 
 		result = connect(server->mount_data.fd, (struct sockaddr *)&server->mount_data.addr, sizeof(struct sockaddr_in));
 		if (result < 0)
@@ -965,6 +1027,13 @@ smb_connect (struct smb_server *server, S32 * error_ptr)
 			(*error_ptr) = errno;
 			if ((*error_ptr) == EINPROGRESS || (*error_ptr) == EWOULDBLOCK || (*error_ptr) == EALREADY)
 			{
+				if (server->startup_deadline_us != 0 && startup_time_left(server, &tv) < 0)
+				{
+					(*error_ptr) = errno;
+					server->state = CONN_INVALID;
+					goto out;
+				}
+
 				result = WaitSelect(server->mount_data.fd + 1, NULL, &write_fds, NULL, &tv, NULL);
 				if (result > 0)
 				{
@@ -985,7 +1054,7 @@ smb_connect (struct smb_server *server, S32 * error_ptr)
 				}
 				else
 				{
-					(*error_ptr) = result == 0 ? EWOULDBLOCK : errno;
+					(*error_ptr) = result == 0 ? ETIMEDOUT : errno;
 					result = -1;
 				}
 			}
@@ -1044,23 +1113,11 @@ smb_connect (struct smb_server *server, S32 * error_ptr)
 	if(server->socket_send_buffer_size > 0)
 		setsockopt(server->mount_data.fd, SOL_SOCKET, SO_SNDBUF, &server->socket_send_buffer_size, sizeof(server->socket_send_buffer_size));
 
-	/* Configure the send/receive timeout (in seconds)? */
-	if(server->timeout > 0)
+	if (timeout > 0 && server->startup_deadline_us == 0)
 	{
-		struct timeval tv;
+		D(("server timeout = %ld seconds", timeout));
 
-		memset(&tv,0,sizeof(tv));
-
-		tv.tv_sec = server->timeout;
-
-		D(("server timeout = %ld seconds", server->timeout));
-
-		setsockopt(server->mount_data.fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof(tv));
-		setsockopt(server->mount_data.fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof(tv));
-	}
-	else
-	{
-		SHOWMSG("no server read/write/connect timeout was set");
+		result = smb_set_socket_timeout(server, timeout, error_ptr);
 	}
 
  out:
@@ -1217,7 +1274,7 @@ smb_request (
 		{
 			SHOWMSG("using two send() calls");
 
-			result = send_all (sock_fd, buffer, len);
+			result = send_all (server, sock_fd, buffer, len);
 			if (result < 0)
 			{
 				D(("send() for %ld bytes failed (errno=%ld)", len, errno));
@@ -1227,7 +1284,7 @@ smb_request (
 				goto out;
 			}
 
-			result = send_all (sock_fd, output_payload, payload_size);
+			result = send_all (server, sock_fd, output_payload, payload_size);
 			if (result < 0)
 			{
 				D(("payload send() for %ld bytes failed (errno=%ld)", payload_size, errno));
@@ -1242,7 +1299,7 @@ smb_request (
 		 */
 		else
 		{
-			result = send_frame(sock_fd, buffer, len, output_payload, payload_size);
+			result = send_frame(server, sock_fd, buffer, len, output_payload, payload_size);
 			if (result < 0)
 			{
 				(*error_ptr) = errno;
@@ -1252,7 +1309,7 @@ smb_request (
 	}
 	else
 	{
-		result = send_all (sock_fd, buffer, len);
+		result = send_all (server, sock_fd, buffer, len);
 		if (result < 0)
 		{
 			D(("send() for %ld bytes failed (errno=%ld)", len, errno));
@@ -1320,7 +1377,7 @@ smb_trans2_request (
 	dump_smb(__FILE__,__LINE__,0,buffer+NETBIOS_HEADER_SIZE,len-NETBIOS_HEADER_SIZE,smb_packet_from_consumer,server->max_recv);
 	#endif /* defined(DUMP_SMB) */
 
-	result = send_all (sock_fd, buffer, len);
+	result = send_all (server, sock_fd, buffer, len);
 	if (result < 0)
 	{
 		D(("send() for %ld bytes failed (errno=%ld)", len, errno));
@@ -1379,7 +1436,7 @@ smb_request_read_raw (struct smb_server *server, U8 *target, S32 max_len, S32 * 
 	#endif /* defined(DUMP_SMB) */
 
 	/* Request that data should be read in raw mode. */
-	result = send_all (sock_fd, buffer, len);
+	result = send_all (server, sock_fd, buffer, len);
 	if (result < 0)
 	{
 		D(("send() for %ld bytes failed (errno=%ld)", len, errno));
@@ -1440,7 +1497,7 @@ smb_request_write_raw (struct smb_server *server, const U8 * source, S32 length,
 		SHOWMSG("using two send() calls");
 
 		/* Send the NetBIOS header. */
-		result = send_all (sock_fd, nb_header, NETBIOS_HEADER_SIZE);
+		result = send_all (server, sock_fd, nb_header, NETBIOS_HEADER_SIZE);
 		if(result < 0)
 		{
 			D(("send() for %ld bytes failed (errno=%ld)", NETBIOS_HEADER_SIZE, errno));
@@ -1451,7 +1508,7 @@ smb_request_write_raw (struct smb_server *server, const U8 * source, S32 length,
 		}
 
 		/* Now send the data to be written. */
-		result = send_all (sock_fd, source, length);
+		result = send_all (server, sock_fd, source, length);
 		if(result < 0)
 		{
 			D(("send() for %ld bytes failed (errno=%ld)", length, errno));
@@ -1466,7 +1523,7 @@ smb_request_write_raw (struct smb_server *server, const U8 * source, S32 length,
 	 */
 	else
 	{
-		result = send_frame(sock_fd, nb_header, NETBIOS_HEADER_SIZE, source, length);
+		result = send_frame(server, sock_fd, nb_header, NETBIOS_HEADER_SIZE, source, length);
 		if (result < 0)
 		{
 			(*error_ptr) = errno;

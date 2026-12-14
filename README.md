@@ -99,6 +99,8 @@ smbfs user=PCGuest service=//sourcery/all
 
 This would cause a new device by the name of `SMBFS:` to be mounted, showing all files and drawers the *sourcery* server makes available for sharing.
 
+A direct Shell command waits for the mount to succeed or fail. On success, the filesystem keeps running in a background process and the command returns to the Shell. Use the process number printed by **smbfs** with `Break` to unmount.
+
 You can also run the **smbfs** program in the background, like so:
 
 <pre>
@@ -387,6 +389,8 @@ The **smbfs** program can be run at a higher priority than it would normally do 
 The **smbfs** program may lose the connection to the server during file system operations. While it will try to reestablish a connection to the server, some time has to pass before it becomes clear that the server connection is no longer working correctly.
 
 You can set the number of seconds which have to pass before the **smbfs** program will stop waiting for the server to respond, shut down the connection and try again. For example, `TIMEOUT=5` will select a timeout of 5 seconds.
+
+SMBFS retries startup timeouts for up to 60 seconds. Each connection and SMB setup attempt gets five seconds by default. `TIMEOUT` overrides the per-attempt limit within the 60-second window. SMBFS waits 200 milliseconds between attempts when time remains. When `TIMEOUT` is omitted, the mounted filesystem uses the network stack’s normal defaults.
 
 #### 5.3.5. `WRITEBEHIND/S`
 

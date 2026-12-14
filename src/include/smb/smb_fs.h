@@ -86,6 +86,7 @@ S32 smb_set_file_information(struct smb_server *server, struct smb_dirent *entry
 S32 smb_proc_setattr_core(struct smb_server *server, CONST_STR path, S32 len, const struct smb_dirent *new_finfo, S32 * error_ptr);
 S32 smb_proc_setattrE(struct smb_server *server, U16 fid, struct smb_dirent *new_entry, S32 * error_ptr);
 S32 smb_proc_dskattr (struct smb_server *server, struct smb_dskattr *attr, S32 * error_ptr);
+#define SMB_STARTUP_RETRY_SECONDS 60
 S32 smb_proc_connect(struct smb_server *server, S32 * error_ptr);
 S32 smb_proc_read_raw (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset_quad, S32 count, U8 *data, S32 * error_ptr);
 S32 smb_proc_write_raw (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset_quad, S32 count, const U8 *data, S32 * error_ptr);
@@ -94,7 +95,8 @@ S32 smb_proc_write_raw (struct smb_server *server, struct smb_dirent *finfo, con
 S32 smb_discard_netbios_frames(struct smb_server *server, S32 sock_fd, S32 * error_ptr);
 void smb_check_server_connection(struct smb_server *server, S32 error);
 void smb_release(struct smb_server *server);
-S32 smb_connect(struct smb_server *server, S32 * error_ptr);
+S32 smb_set_socket_timeout(struct smb_server *server, S32 timeout, S32 *error_ptr);
+S32 smb_connect(struct smb_server *server, S32 timeout, S32 *error_ptr);
 S32 smb_request(struct smb_server *server, S32 command, PTR input_payload,CONST_PTR output_payload,S32 payload_size, S32 * error_ptr);
 S32 smb_trans2_request(struct smb_server *server, S32 command, S32 *data_len, S32 *param_len, U8 **data, U8 **param, S32 * error_ptr);
 S32 smb_request_read_raw (struct smb_server *server, U8 *target, S32 max_len, S32 * error_ptr);

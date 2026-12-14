@@ -437,11 +437,221 @@ const char stack_size_cookie[] = "$STACK: 30000";
 /****************************************************************************/
 
 #if defined( __NEWLIB__ )
+struct CliMount
+{
+	struct DeathMessage completion;
+
+	BPTR output;
+	BPTR error_output;
+	BOOL mounted;
+};
+
+static const char cli_worker_name[] = "SMBFS mount worker";
+static struct CliMount * CliMountStartup;
+static BPTR CliWorkerOutput;
+static BPTR CliWorkerErrorOutput;
+#if DEBUG
+static BOOL CliBorrowedDebugOutput;
+#endif
+
+// --
+
+static void
+finish_cli_mount ( BOOL mounted )
+{
+	struct CliMount * startup;
+	struct Process * process;
+
+	startup = CliMountStartup;
+
+	if ( startup )
+	{
+#if DEBUG
+		if ( CliBorrowedDebugOutput )
+		{
+			SETDEBUGFILE ( CliWorkerOutput );
+		}
+#endif
+		Flush ( Output () );
+
+		if ( ( startup->error_output ) && ( startup->error_output != startup->output ) )
+		{
+			Flush ( startup->error_output );
+		}
+
+		SelectOutput ( CliWorkerOutput );
+
+		SelectErrorOutput ( CliWorkerErrorOutput );
+
+		CliMountStartup = NULL;
+
+		process = (struct Process *)FindTask ( NULL );
+		process->pr_Task.tc_UserData = NULL;
+
+		if ( mounted )
+		{
+			/* Startup succeeded. DOS only sends this reply when the worker exits during startup. */
+			process->pr_DeathMessage = NULL;
+			startup->mounted = TRUE;
+
+			ReplyMsg ( &startup->completion.dm_Msg );
+		}
+	}
+}
+
+// --
+
+static S32
+start_cli_mount ( void )
+{
+	struct CliMount startup;
+	struct Process * worker;
+	struct MsgPort * reply_port;
+	struct Task * task;
+
+	char worker_name[48];
+	char program_name[MAX_FILENAME_LEN + 1];
+	char program_path[sizeof ( "PROGDIR:" ) + MAX_FILENAME_LEN];
+	BPTR seglist;
+	S32 result;
+	ULONG signals;
+	ULONG reply_signal;
+
+	if ( ! GetProgramName ( program_name, sizeof ( program_name ) ) )
+	{
+		PutStr ( "SMBFS: Could not identify the command to start the mount worker.\n" );
+
+		return ( RETURN_FAIL );
+	}
+
+	snprintf ( program_path, sizeof ( program_path ), "PROGDIR:%s", FilePart ( program_name ) );
+
+	seglist = LoadSeg ( program_path );
+
+	if ( ! seglist )
+	{
+		PrintFault ( IoErr (), "SMBFS: Could not load the mount worker" );
+
+		return ( RETURN_FAIL );
+	}
+
+	reply_port = AllocSysObjectTags ( ASOT_PORT, ASOPORT_AllocSig, TRUE, TAG_END );
+
+	if ( ! reply_port )
+	{
+		UnLoadSeg ( seglist );
+
+		PutStr ( "SMBFS: Could not allocate the mount reply port.\n" );
+
+		return ( RETURN_FAIL );
+	}
+
+	memset ( &startup, 0, sizeof ( startup ) );
+
+	startup.completion.dm_Msg.mn_ReplyPort = reply_port;
+	startup.completion.dm_Msg.mn_Node.ln_Type = NT_MESSAGE;
+	startup.completion.dm_Msg.mn_Length = sizeof ( startup.completion );
+	startup.completion.dm_ReturnCode = RETURN_FAIL;
+
+	startup.output = Output ();
+	startup.error_output = ErrorOutput ();
+
+	snprintf ( worker_name, sizeof ( worker_name ), "%s %p", cli_worker_name, (PTR)&startup );
+
+	worker = CreateNewProcTags ( NP_Seglist, seglist, NP_FreeSeglist, TRUE, NP_Cli, TRUE,
+			NP_Name, worker_name, NP_CommandName, program_name, NP_Arguments, GetArgStr (),
+			NP_StackSize, 65536, NP_UserData, &startup, NP_NotifyOnDeathMessage, &startup.completion, TAG_END );
+
+	if ( ! worker )
+	{
+		result = IoErr ();
+
+		UnLoadSeg ( seglist );
+
+		FreeSysObject ( ASOT_PORT, reply_port );
+
+		PrintFault ( result, "SMBFS: Could not start the mount worker" );
+
+		return ( RETURN_FAIL );
+	}
+
+	reply_signal = 1UL << reply_port->mp_SigBit;
+
+	/* The worker replies when ready. DOS replies if the worker exits first. */
+	while ( ! GetMsg ( reply_port ) )
+	{
+		signals = Wait ( reply_signal | SIGBREAKF_CTRL_C );
+
+		if ( ( signals & SIGBREAKF_CTRL_C ) && ( ! ( signals & reply_signal ) ) )
+		{
+			Forbid ();
+
+			task = FindTask ( worker_name );
+
+			if ( task == (struct Task *)worker )
+			{
+				Signal ( task, SIGBREAKF_CTRL_C );
+			}
+
+			Permit ();
+		}
+	}
+
+	FreeSysObject ( ASOT_PORT, reply_port );
+
+	if ( startup.mounted )
+	{
+		return ( RETURN_OK );
+	}
+
+	result = startup.completion.dm_ReturnCode;
+
+	return ( result > RETURN_OK ? result : RETURN_FAIL );
+}
+
+// --
+
 int
 main ( int argc, STR * argv )
 {
+	struct Task * task;
+	struct CliMount * startup;
+	struct CommandLineInterface * cli;
+
+	S32 result;
+
 	/* Newlib owns the Workbench message and the startup interfaces. */
 	WBStartup = argc == 0 ? (struct WBStartup *)argv : NULL;
+
+	if ( WBStartup )
+	{
+		return ( smbfs_main () );
+	}
+
+	task = FindTask ( NULL );
+
+	if ( ( task->tc_UserData ) && ( strncmp ( task->tc_Node.ln_Name, cli_worker_name, sizeof ( cli_worker_name ) - 1 ) == SAME ) )
+	{
+		startup = task->tc_UserData;
+		CliMountStartup = startup;
+
+		CliWorkerOutput = SelectOutput ( startup->output );
+
+		CliWorkerErrorOutput = SelectErrorOutput ( startup->error_output );
+
+		result = smbfs_main ();
+
+		finish_cli_mount ( FALSE );
+
+		return ( result );
+	}
+
+	cli = Cli ();
+
+	if ( ( cli ) && ( ! cli->cli_RunBackground ) && ( ( argc < 2 ) || ( strcmp ( argv[argc - 1], "?" ) != SAME ) ) )
+	{
+		return ( start_cli_mount () );
+	}
 
 	return ( smbfs_main () );
 }
@@ -1396,6 +1606,9 @@ smbfs_main ( void )
 			else
 			{
 				debug_file = Output ();
+#if defined( __NEWLIB__ )
+				CliBorrowedDebugOutput = CliMountStartup != NULL;
+#endif
 			}
 
 			SETDEBUGFILE ( debug_file );
@@ -2577,6 +2790,18 @@ get_time_zone_delta ( void )
 	D ( ( "time zone offset: %ld + %ld = %ld", seconds, DSTOffset, seconds + DSTOffset ) );
 
 	return ( seconds + DSTOffset );
+}
+
+/****************************************************************************/
+
+U64
+get_uptime_microseconds ( void )
+{
+	smbfs_timer_value uptime;
+
+	GetUpTime ( &uptime );
+
+	return ( (U64)SMBFS_TIMER_SECONDS ( uptime ) * 1000000 + SMBFS_TIMER_MICROSECONDS ( uptime ) );
 }
 
 /****************************************************************************/
@@ -4584,22 +4809,33 @@ setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR user
 	 */
 	VolumeNode->dol_misc.dol_volume.dol_DiskType = ID_SMB_DISK;
 
-	if ( DeviceNode != NULL )
-	{
-		AddDosEntry ( DeviceNode );
+	DeviceNodeAdded = AddDosEntry ( DeviceNode ) != DOSFALSE;
 
-		DeviceNodeAdded = TRUE;
+	if ( ! DeviceNodeAdded )
+	{
+		UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
+
+		report_error ( "Could not register SMBFS device '%b:'.", DeviceNode->dol_Name );
+
+		goto out;
 	}
 
 	/* Note: We always need the volume node to make some file
 	 *       system operations safe (e.g. Lock()), but we may
 	 *       not always need to make it visible.
 	 */
-	if ( volume_name != NULL && VolumeNode != NULL )
+	if ( volume_name != NULL )
 	{
-		AddDosEntry ( VolumeNode );
+		VolumeNodeAdded = AddDosEntry ( VolumeNode ) != DOSFALSE;
 
-		VolumeNodeAdded = TRUE;
+		if ( ! VolumeNodeAdded )
+		{
+			UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
+
+			report_error ( "Could not register SMBFS volume '%s:'.", name );
+
+			goto out;
+		}
 	}
 
 	/* And that concludes the mounting operation. */
@@ -10737,7 +10973,11 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 
 		cli = Cli ();
 
-		if ( ! cli->cli_Background )
+		if ( ( cli ) && ( ( ! cli->cli_Background )
+#if defined( __NEWLIB__ )
+			|| ( CliMountStartup )
+#endif
+			) )
 		{
 			S32 max_cli;
 			S32 which;
@@ -10761,12 +11001,26 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 
 			Permit ();
 
-			LocalFPrintf ( ZERO, "Mounted '%s' as '%b:'; \"Break %ld\" or [Ctrl+C] to stop and unmount... ", service_name,
-						   ( volume_name != NULL && VolumeNodeAdded ) ? VolumeNode->dol_Name : DeviceNode->dol_Name, which );
+			BSTR mounted_name;
+
+			mounted_name = ( volume_name != NULL && VolumeNodeAdded ) ? VolumeNode->dol_Name : DeviceNode->dol_Name;
+
+#if defined( __NEWLIB__ )
+			if ( CliMountStartup )
+			{
+				LocalFPrintf ( ZERO, "Mounted '%s' as '%b:'; \"Break %ld\" to stop and unmount.\n",
+							   service_name, mounted_name, which );
+			}
+			else
+#endif
+			{
+				LocalFPrintf ( ZERO, "Mounted '%s' as '%b:'; \"Break %ld\" or [Ctrl+C] to stop and unmount... ",
+							   service_name, mounted_name, which );
+
+				sign_off = TRUE;
+			}
 
 			Flush ( Output () );
-
-			sign_off = TRUE;
 		}
 	}
 
@@ -10805,6 +11059,10 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 				  | ( 1UL << FileSystemPort->mp_SigBit ) | ( 1UL << TimerPort->mp_SigBit );
 
 	FD_ZERO ( &read_fds );
+
+#if defined( __NEWLIB__ )
+	finish_cli_mount ( TRUE );
+#endif
 
 	do
 	{

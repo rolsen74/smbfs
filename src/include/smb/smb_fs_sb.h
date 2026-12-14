@@ -93,6 +93,9 @@ struct smb_server
 	/* olsen (2018-05-09): Timeout for send/receive operations in seconds. */
 	S32 timeout;
 
+	/* Monotonic deadline for the current startup attempt, or zero once mounted. */
+	U64 startup_deadline_us;
+
 	/* olsen (2018-05-14): Don't retry establishing a server connection. */
 	S32 dont_retry;
 

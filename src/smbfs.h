@@ -162,6 +162,7 @@ extern S32 compare_names(CONST_STR a,CONST_STR b);
 extern S32 get_time_zone_delta(void);
 extern STR posix_strerror(S32 error);
 extern STR host_strerror(S32 error);
+extern U64 get_uptime_microseconds(void);
 extern time_t tm_to_seconds(const struct tm * const tm);
 extern U32 get_current_time(void);
 extern void seconds_to_tm(time_t seconds,struct tm * tm);
