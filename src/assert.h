@@ -33,6 +33,8 @@
 #ifndef _ASSERT_H
 #define _ASSERT_H 1
 
+#include "smbfs_types.h"
+
 /****************************************************************************/
 
 /* IMPORTANT: If DEBUG is redefined, it must happen only here. This
@@ -62,30 +64,30 @@
 #define POP()		POPDEBUGLEVEL()
 
 #if defined(DEBUG) && defined(__SASC)
- void _ASSERT(int x,const char *xs,const char *file,int line,const char *function);
- void _SHOWVALUE(unsigned long value,int size,const char *name,const char *file,int line);
- void _SHOWPOINTER(const void *p,const char *name,const char *file,int line);
- void _SHOWSTRING(const char *string,const char *name,const char *file,int line);
- void _SHOWMSG(const char *msg,const char *file,int line);
- void _ENTER(const char *file,int line,const char *function);
- void _LEAVE(const char *file,int line,const char *function);
- void _RETURN(const char *file,int line,const char *function,unsigned long result);
- void _DPRINTF_HEADER(const char *file,int line);
- void _DPRINTF(const char *format,...);
- void _DLOG(const char *format,...);
+ void _ASSERT(S32 x,CONST_STR xs,CONST_STR file,S32 line,CONST_STR function);
+ void _SHOWVALUE(U32 value,S32 size,CONST_STR name,CONST_STR file,S32 line);
+ void _SHOWPOINTER(CONST_PTR p,CONST_STR name,CONST_STR file,S32 line);
+ void _SHOWSTRING(CONST_STR string,CONST_STR name,CONST_STR file,S32 line);
+ void _SHOWMSG(CONST_STR msg,CONST_STR file,S32 line);
+ void _ENTER(CONST_STR file,S32 line,CONST_STR function);
+ void _LEAVE(CONST_STR file,S32 line,CONST_STR function);
+ void _RETURN(CONST_STR file,S32 line,CONST_STR function,U32 result);
+ void _DPRINTF_HEADER(CONST_STR file,S32 line);
+ void _DPRINTF(CONST_STR format,...);
+ void _DLOG(CONST_STR format,...);
  void _SETDEBUGFILE(BPTR file);
- int  _SETDEBUGLEVEL(int level);
- void _PUSHDEBUGLEVEL(int level);
+ S32  _SETDEBUGLEVEL(S32 level);
+ void _PUSHDEBUGLEVEL(S32 level);
  void _POPDEBUGLEVEL(void);
- int  _GETDEBUGLEVEL(void);
- void _SETPROGRAMNAME(char *name);
+ S32  _GETDEBUGLEVEL(void);
+ void _SETPROGRAMNAME(CONST_STR name);
  void _INDENT(void);
 
- #define ASSERT(x)			_ASSERT((int)(x),#x,__FILE__,__LINE__,__FUNC__)
+ #define ASSERT(x)			_ASSERT((S32)(x),#x,__FILE__,__LINE__,__FUNC__)
  #define ENTER()			_ENTER(__FILE__,__LINE__,__FUNC__)
  #define LEAVE()			_LEAVE(__FILE__,__LINE__,__FUNC__)
- #define RETURN(r)			_RETURN(__FILE__,__LINE__,__FUNC__,(unsigned long)r)
- #define SHOWVALUE(v)		_SHOWVALUE((ULONG)v,sizeof(v),#v,__FILE__,__LINE__)
+ #define RETURN(r)			_RETURN(__FILE__,__LINE__,__FUNC__,(U32)r)
+ #define SHOWVALUE(v)		_SHOWVALUE((U32)v,sizeof(v),#v,__FILE__,__LINE__)
  #define SHOWPOINTER(p)		_SHOWPOINTER(p,#p,__FILE__,__LINE__)
  #define SHOWSTRING(s)		_SHOWSTRING(s,#s,__FILE__,__LINE__)
  #define SHOWMSG(s)			_SHOWMSG(s,__FILE__,__LINE__)
@@ -101,7 +103,7 @@
  #define GETDEBUGLEVEL()	_GETDEBUGLEVEL()
  #define INDENT()			_INDENT()
 
- extern int __debug_level;
+ extern S32 __debug_level;
 
  #undef DEBUG
  #define DEBUG 1
@@ -111,30 +113,36 @@
 #define VARARGS68K
 #endif /* __amigaos4__ */
  
- void _ASSERT(int x,const char *xs,const char *file,int line,const char *function);
- void _SHOWVALUE(unsigned long value,int size,const char *name,const char *file,int line);
- void _SHOWPOINTER(const void *p,const char *name,const char *file,int line);
- void _SHOWSTRING(const char *string,const char *name,const char *file,int line);
- void _SHOWMSG(const char *msg,const char *file,int line);
- void _ENTER(const char *file,int line,const char *function);
- void _LEAVE(const char *file,int line,const char *function);
- void _RETURN(const char *file,int line,const char *function,unsigned long result);
- void _DPRINTF_HEADER(const char *file,int line);
- void VARARGS68K _DPRINTF(const char *format,...) __attribute__ ((format (printf, 1, 2)));
- void VARARGS68K _DLOG(const char *format,...) __attribute__ ((format (printf, 1, 2)));
+ void _ASSERT(S32 x,CONST_STR xs,CONST_STR file,S32 line,CONST_STR function);
+ void _SHOWVALUE(U32 value,S32 size,CONST_STR name,CONST_STR file,S32 line);
+ void _SHOWPOINTER(CONST_PTR p,CONST_STR name,CONST_STR file,S32 line);
+ void _SHOWSTRING(CONST_STR string,CONST_STR name,CONST_STR file,S32 line);
+ void _SHOWMSG(CONST_STR msg,CONST_STR file,S32 line);
+ void _ENTER(CONST_STR file,S32 line,CONST_STR function);
+ void _LEAVE(CONST_STR file,S32 line,CONST_STR function);
+ void _RETURN(CONST_STR file,S32 line,CONST_STR function,U32 result);
+ void _DPRINTF_HEADER(CONST_STR file,S32 line);
+ #if defined(__amigaos4__)
+ /* RawDoFmt and VFPrintf consume an Amiga argument stream and support %b. */
+ void VARARGS68K _DPRINTF(CONST_STR format,...);
+ void VARARGS68K _DLOG(CONST_STR format,...);
+ #else
+ void VARARGS68K _DPRINTF(CONST_STR format,...) __attribute__ ((format (printf, 1, 2)));
+ void VARARGS68K _DLOG(CONST_STR format,...) __attribute__ ((format (printf, 1, 2)));
+ #endif
  void _SETDEBUGFILE(BPTR file);
- int  _SETDEBUGLEVEL(int level);
- void _PUSHDEBUGLEVEL(int level);
+ S32  _SETDEBUGLEVEL(S32 level);
+ void _PUSHDEBUGLEVEL(S32 level);
  void _POPDEBUGLEVEL(void);
- int  _GETDEBUGLEVEL(void);
- void _SETPROGRAMNAME(char *name);
+ S32  _GETDEBUGLEVEL(void);
+ void _SETPROGRAMNAME(CONST_STR name);
  void _INDENT(void);
 
- #define ASSERT(x)			_ASSERT((int)(x),#x,__FILE__,__LINE__,__FUNCTION__)
+ #define ASSERT(x)			_ASSERT((S32)(x),#x,__FILE__,__LINE__,__FUNCTION__)
  #define ENTER()			_ENTER(__FILE__,__LINE__,__FUNCTION__)
  #define LEAVE()			_LEAVE(__FILE__,__LINE__,__FUNCTION__)
- #define RETURN(r)			_RETURN(__FILE__,__LINE__,__FUNCTION__,(unsigned long)r)
- #define SHOWVALUE(v)		_SHOWVALUE((ULONG)v,sizeof(v),#v,__FILE__,__LINE__)
+ #define RETURN(r)			_RETURN(__FILE__,__LINE__,__FUNCTION__,(U32)r)
+ #define SHOWVALUE(v)		_SHOWVALUE((U32)v,sizeof(v),#v,__FILE__,__LINE__)
  #define SHOWPOINTER(p)		_SHOWPOINTER(p,#p,__FILE__,__LINE__)
  #define SHOWSTRING(s)		_SHOWSTRING(s,#s,__FILE__,__LINE__)
  #define SHOWMSG(s)			_SHOWMSG(s,__FILE__,__LINE__)
@@ -150,7 +158,7 @@
  #define GETDEBUGLEVEL()	_GETDEBUGLEVEL()
  #define INDENT()			_INDENT()
 
- extern int __debug_level;
+ extern S32 __debug_level;
 
  #undef DEBUG
  #define DEBUG 1

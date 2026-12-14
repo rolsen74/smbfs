@@ -22,6 +22,8 @@
 #ifndef _SMB_FS_H_SMB_H
 #define _SMB_FS_H_SMB_H
 
+#include "smbfs_types.h"
+
 #ifndef _SMB_H
 #include <smb/smb.h>
 #endif /* _SMB_H */
@@ -48,7 +50,7 @@
 struct smb_lkrng
 {
 	off_t	offset;		/* offset to first byte to be (un)locked */
-	long 	len;		/* bytesize of the block */
+	S32 	len;		/* bytesize of the block */
 };
 
 /* Macros to get at offsets within smb_lkrng and smb_unlkrng
@@ -67,42 +69,42 @@ struct smb_lkrng
 /*****************************************************************************/
 
 /* proc.c */
-void smb_translate_error_class_and_code(int errcls,int error,char ** class_ptr,char ** code_ptr);
-int smb_errno(int errcls, int error);
-int smb_payload_size(const struct smb_server *server, int wct, int bcc);
-int smb_proc_open(struct smb_server *server, const char *pathname, int len, int writable, int truncate, struct smb_dirent *entry, int * error_ptr);
-int smb_proc_close(struct smb_server *server, word fileid, dword mtime, int * error_ptr);
-int smb_proc_read(struct smb_server *server, struct smb_dirent *finfo, off_t offset, long count, char *data, int * error_ptr);
-int smb_proc_write (struct smb_server *server, struct smb_dirent *finfo, off_t offset, long count, const char *data, int * error_ptr);
-int smb_proc_writex (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset, long count, const char *data, int * error_ptr);
-int smb_proc_readx (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset, long count, char *data, int * error_ptr);
-int smb_proc_lockingX (struct smb_server *server, struct smb_dirent *finfo, const struct smb_lkrng *locks, int num_entries, int mode, long timeout, int * error_ptr);
-int smb_proc_create(struct smb_server *server, const char *path, int len, struct smb_dirent *entry, int * error_ptr);
-int smb_proc_mv(struct smb_server *server, const char *opath, const int olen, const char *npath, const int nlen, int * error_ptr);
-int smb_proc_mkdir(struct smb_server *server, const char *path, const int len, int * error_ptr);
-int smb_proc_rmdir(struct smb_server *server, const char *path, const int len, int * error_ptr);
-int smb_proc_unlink(struct smb_server *server, const char *path, const int len, int * error_ptr);
-int smb_proc_trunc(struct smb_server *server, struct smb_dirent *entry, dword length, int * error_ptr);
-int smb_proc_readdir(struct smb_server *server, const char *path, dircache_t * dircache, int * end_of_search_ptr, int * error_ptr);
-int smb_proc_getattr_core(struct smb_server *server, const char *path, int len, struct smb_dirent *entry, int * error_ptr);
-int smb_proc_getattrE(struct smb_server *server, struct smb_dirent *entry, int * error_ptr);
-int smb_query_path_information(struct smb_server *server, const char *path, int len, int fid, struct smb_dirent *entry, int * error_ptr);
-int smb_set_file_information(struct smb_server *server, struct smb_dirent *entry, const QUAD * const size, int * error_ptr);
-int smb_proc_setattr_core(struct smb_server *server, const char *path, int len, const struct smb_dirent *new_finfo, int * error_ptr);
-int smb_proc_setattrE(struct smb_server *server, word fid, struct smb_dirent *new_entry, int * error_ptr);
-int smb_proc_dskattr (struct smb_server *server, struct smb_dskattr *attr, int * error_ptr);
-int smb_proc_connect(struct smb_server *server, int * error_ptr);
-int smb_proc_read_raw (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset_quad, long count, char *data, int * error_ptr);
-int smb_proc_write_raw (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset_quad, long count, const char *data, int * error_ptr);
+void smb_translate_error_class_and_code(S32 errcls,S32 error,STR * class_ptr,STR * code_ptr);
+S32 smb_errno(S32 errcls, S32 error);
+S32 smb_payload_size(const struct smb_server *server, S32 wct, S32 bcc);
+S32 smb_proc_open(struct smb_server *server, CONST_STR pathname, S32 len, S32 writable, S32 truncate, struct smb_dirent *entry, S32 * error_ptr);
+S32 smb_proc_close(struct smb_server *server, U16 fileid, U32 mtime, S32 * error_ptr);
+S32 smb_proc_read(struct smb_server *server, struct smb_dirent *finfo, off_t offset, S32 count, U8 *data, S32 * error_ptr);
+S32 smb_proc_write (struct smb_server *server, struct smb_dirent *finfo, off_t offset, S32 count, const U8 *data, S32 * error_ptr);
+S32 smb_proc_writex (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset, S32 count, const U8 *data, S32 * error_ptr);
+S32 smb_proc_readx (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset, S32 count, U8 *data, S32 * error_ptr);
+S32 smb_proc_lockingX (struct smb_server *server, struct smb_dirent *finfo, const struct smb_lkrng *locks, S32 num_entries, S32 mode, S32 timeout, S32 * error_ptr);
+S32 smb_proc_create(struct smb_server *server, CONST_STR path, S32 len, struct smb_dirent *entry, S32 * error_ptr);
+S32 smb_proc_mv(struct smb_server *server, CONST_STR opath, const S32 olen, CONST_STR npath, const S32 nlen, S32 * error_ptr);
+S32 smb_proc_mkdir(struct smb_server *server, CONST_STR path, const S32 len, S32 * error_ptr);
+S32 smb_proc_rmdir(struct smb_server *server, CONST_STR path, const S32 len, S32 * error_ptr);
+S32 smb_proc_unlink(struct smb_server *server, CONST_STR path, const S32 len, S32 * error_ptr);
+S32 smb_proc_trunc(struct smb_server *server, struct smb_dirent *entry, U32 length, S32 * error_ptr);
+S32 smb_proc_readdir(struct smb_server *server, CONST_STR path, dircache_t * dircache, S32 * end_of_search_ptr, S32 * error_ptr);
+S32 smb_proc_getattr_core(struct smb_server *server, CONST_STR path, S32 len, struct smb_dirent *entry, S32 * error_ptr);
+S32 smb_proc_getattrE(struct smb_server *server, struct smb_dirent *entry, S32 * error_ptr);
+S32 smb_query_path_information(struct smb_server *server, CONST_STR path, S32 len, S32 fid, struct smb_dirent *entry, S32 * error_ptr);
+S32 smb_set_file_information(struct smb_server *server, struct smb_dirent *entry, const QUAD * const size, S32 * error_ptr);
+S32 smb_proc_setattr_core(struct smb_server *server, CONST_STR path, S32 len, const struct smb_dirent *new_finfo, S32 * error_ptr);
+S32 smb_proc_setattrE(struct smb_server *server, U16 fid, struct smb_dirent *new_entry, S32 * error_ptr);
+S32 smb_proc_dskattr (struct smb_server *server, struct smb_dskattr *attr, S32 * error_ptr);
+S32 smb_proc_connect(struct smb_server *server, S32 * error_ptr);
+S32 smb_proc_read_raw (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset_quad, S32 count, U8 *data, S32 * error_ptr);
+S32 smb_proc_write_raw (struct smb_server *server, struct smb_dirent *finfo, const QUAD * const offset_quad, S32 count, const U8 *data, S32 * error_ptr);
 
 /* sock.c */
-int smb_discard_netbios_frames(struct smb_server *server, int sock_fd, int * error_ptr);
-void smb_check_server_connection(struct smb_server *server, int error);
+S32 smb_discard_netbios_frames(struct smb_server *server, S32 sock_fd, S32 * error_ptr);
+void smb_check_server_connection(struct smb_server *server, S32 error);
 void smb_release(struct smb_server *server);
-int smb_connect(struct smb_server *server, int * error_ptr);
-int smb_request(struct smb_server *server, int command, void * input_payload,const void * output_payload,int payload_size, int * error_ptr);
-int smb_trans2_request(struct smb_server *server, int command, int *data_len, int *param_len, char **data, char **param, int * error_ptr);
-int smb_request_read_raw (struct smb_server *server, unsigned char *target, int max_len, int * error_ptr);
-int smb_request_write_raw (struct smb_server *server, unsigned const char *source, int length, int * error_ptr);
+S32 smb_connect(struct smb_server *server, S32 * error_ptr);
+S32 smb_request(struct smb_server *server, S32 command, PTR input_payload,CONST_PTR output_payload,S32 payload_size, S32 * error_ptr);
+S32 smb_trans2_request(struct smb_server *server, S32 command, S32 *data_len, S32 *param_len, U8 **data, U8 **param, S32 * error_ptr);
+S32 smb_request_read_raw (struct smb_server *server, U8 *target, S32 max_len, S32 * error_ptr);
+S32 smb_request_write_raw (struct smb_server *server, const U8 * source, S32 length, S32 * error_ptr);
 
 #endif /* _SMB_FS_H_SMB_H */

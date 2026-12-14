@@ -26,7 +26,9 @@ typedef int32_t S32;
 typedef int64_t S64;
 
 typedef void * PTR;
+typedef const void * CONST_PTR;
 typedef char * STR;
+typedef const char * CONST_STR;
 
 // --
 

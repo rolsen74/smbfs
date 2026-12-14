@@ -91,10 +91,10 @@ allocate_smb_url_args(void)
  * NULL on failure. Note that the start/end positions are expected to be
  * start <= end.
  */
-static char *
-copy_substring(const char * arg, size_t start, size_t end)
+static STR
+copy_substring(CONST_STR arg, size_t start, size_t end)
 {
-	char * buffer;
+	STR buffer;
 	size_t len;
 
 	ASSERT( arg != NULL );
@@ -115,8 +115,8 @@ copy_substring(const char * arg, size_t start, size_t end)
 /****************************************************************************/
 
 /* Quick check if a character can be part of a hexadecimal digit string. */
-static int
-is_hex(int c)
+static S32
+is_hex(S32 c)
 {
 	return(('0' <= c && c <= '9') ||
 	       ('a' <= c && c <= 'f') ||
@@ -126,10 +126,10 @@ is_hex(int c)
 /* Convert a character which is known to be valid as part of a hexadecimal
  * string into its numeric representation.
  */
-static int
-hex_to_dec(int c)
+static S32
+hex_to_dec(S32 c)
 {
-	int result;
+	S32 result;
 
 	if('0' <= c && c <= '9')
 		result = c - '0';
@@ -147,10 +147,10 @@ hex_to_dec(int c)
  * be NUL-terminated.
  */
 static void
-replace_escape_sequences(char * s, size_t len)
+replace_escape_sequences(STR s, size_t len)
 {
 	size_t i, j, n;
-	int c;
+	S32 c;
 
 	for(i = j = n = 0 ; i < len ; i++, j++)
 	{
@@ -178,10 +178,10 @@ replace_escape_sequences(char * s, size_t len)
 /* Check if the string could be an SMB file sharing URI, which
  * means that it begins with "smb://".
  */
-int
-could_be_smb_url(const char * arg)
+S32
+could_be_smb_url(CONST_STR arg)
 {
-	int result;
+	S32 result;
 
 	result = (arg != NULL && smbfs_strncasecmp(arg, "smb://", 6) == 0);
 
@@ -203,7 +203,7 @@ could_be_smb_url(const char * arg)
  * not particularly sophisticated...
  */
 struct smb_url_args *
-parse_smb_url_args(const char * arg)
+parse_smb_url_args(CONST_STR arg)
 {
 	size_t len = strlen(arg);
 

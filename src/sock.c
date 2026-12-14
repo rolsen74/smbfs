@@ -68,15 +68,15 @@
 
 /*****************************************************************************/
 
-static INLINE int
-smb_len (const byte * packet)
+static INLINE S32
+smb_len (const U8 * packet)
 {
 	/* This returns the payload length stored in the NetBIOS session header. */
-	return (((int)(packet[1] & 0x1)) << 16) | (((int)packet[2]) << 8) | (packet[3]);
+	return (((S32)(packet[1] & 0x1)) << 16) | (((S32)packet[2]) << 8) | (packet[3]);
 }
 
-static INLINE byte *
-smb_encode_smb_length (byte * p, int len)
+static INLINE U8 *
+smb_encode_smb_length (U8 * p, S32 len)
 {
 	/* 0x00 = NetBIOS session message */
 	p[0] = 0;
@@ -102,12 +102,12 @@ smb_encode_smb_length (byte * p, int len)
  * parts of the total number of bytes requested. Returns the number of bytes
  * read or, in case of error, a negative number.
  */
-static INLINE int
-receive_all(int fd, void * _data, int len)
+static INLINE S32
+receive_all(S32 fd, PTR _data, S32 len)
 {
-	char * data = _data;
-	int result = 0;
-	int n;
+	U8 *data = _data;
+	S32 result = 0;
+	S32 n;
 
 	ASSERT( data != NULL || len == 0 );
 
@@ -150,12 +150,12 @@ receive_all(int fd, void * _data, int len)
  * send() is documented to not necessarily transport as much data as
  * requested, just like recv(), so we just play it safe here.
  */
-static INLINE int
-send_all(int fd, const void * _data, int len)
+static INLINE S32
+send_all(S32 fd, CONST_PTR _data, S32 len)
 {
-	const char * data = _data;
-	int result = 0;
-	int n;
+	const U8 *data = _data;
+	S32 result = 0;
+	S32 n;
 
 	ASSERT( data != NULL || len == 0 );
 
@@ -163,7 +163,7 @@ send_all(int fd, const void * _data, int len)
 	{
 		PROFILE_OFF();
 
-		n = send(fd, (void *)data, len, 0);
+		n = send(fd, (PTR)data, len, 0);
 
 		PROFILE_ON();
 
@@ -189,12 +189,12 @@ send_all(int fd, const void * _data, int len)
  * of this function is to receive and ignore NetBIOS "keep alive"
  * messages.
  */
-int
-smb_discard_netbios_frames(struct smb_server *server, int sock_fd, int * error_ptr)
+S32
+smb_discard_netbios_frames(struct smb_server *server, S32 sock_fd, S32 * error_ptr)
 {
-	unsigned char netbios_session_buf[NETBIOS_HEADER_SIZE];
-	int netbios_session_payload_size;
-	int result;
+	U8 netbios_session_buf[NETBIOS_HEADER_SIZE];
+	S32 netbios_session_payload_size;
+	S32 result;
 
 	ENTER();
 
@@ -254,7 +254,7 @@ smb_discard_netbios_frames(struct smb_server *server, int sock_fd, int * error_p
 			goto out;
 	}
 
-	netbios_session_payload_size = (int)smb_len(netbios_session_buf);
+	netbios_session_payload_size = (S32)smb_len(netbios_session_buf);
 	SHOWVALUE(netbios_session_payload_size);
 
 	if(netbios_session_payload_size > 0)
@@ -289,21 +289,21 @@ smb_discard_netbios_frames(struct smb_server *server, int sock_fd, int * error_p
 /*****************************************************************************/
 
 /* smb_receive_raw: The NetBIOS header is only stored if want_header != 0. */
-static int
+static S32
 smb_receive_raw (
 	struct smb_server *	server,
-	int					command,
-	int					sock_fd,
-	unsigned char *		target,
-	int					max_raw_length,
-	char *				input_payload,
-	int					input_payload_size,
-	int					want_header,
-	int *				error_ptr)
+	S32					command,
+	S32					sock_fd,
+	U8 *		target,
+	S32					max_raw_length,
+	STR				input_payload,
+	S32					input_payload_size,
+	S32					want_header,
+	S32 *				error_ptr)
 {
-	unsigned char netbios_session_buf[NETBIOS_HEADER_SIZE];
-	int netbios_session_payload_size = 0;
-	int len, result;
+	U8 netbios_session_buf[NETBIOS_HEADER_SIZE];
+	S32 netbios_session_payload_size = 0;
+	S32 len, result;
 
 	ASSERT( server != NULL );
 	ASSERT( error_ptr != NULL );
@@ -352,14 +352,14 @@ smb_receive_raw (
 			goto out;
 		}
 
-		netbios_session_payload_size = (int)smb_len(netbios_session_buf);
+		netbios_session_payload_size = (S32)smb_len(netbios_session_buf);
 		SHOWVALUE(netbios_session_payload_size);
 
 		#if defined(DUMP_SMB)
 		{
 			if(command != 0 && netbios_session_buf[0] != 0x00 && netbios_session_payload_size > 0)
 			{
-				unsigned char netbios_session_payload[256];
+				U8 netbios_session_payload[256];
 
 				/* We only want to show what's in the first few
 				 * bytes of a session packet. Since we only support
@@ -368,7 +368,7 @@ smb_receive_raw (
 				 * anyway so it doesn't matter if we ignore any
 				 * data beyond the first 256 bytes.
 				 */
-				if(netbios_session_payload_size > (int)sizeof(netbios_session_payload))
+				if(netbios_session_payload_size > (S32)sizeof(netbios_session_payload))
 					netbios_session_payload_size = sizeof(netbios_session_payload);
 
 				result = receive_all (sock_fd, netbios_session_payload, netbios_session_payload_size);
@@ -501,18 +501,18 @@ smb_receive_raw (
 	if(input_payload != NULL)
 	{
 		/* Receive SMB message header and payload separately? */
-		if(len > server->smb_read_threshold)
+		if((U32)len > server->smb_read_threshold)
 		{
-			int num_bytes_received = 0;
+			S32 num_bytes_received = 0;
 
 			SHOWMSG("receiving SMB message and payload separately");
 
-			D(("input_payload=0x%08lx, payload_size=%ld", (unsigned long)input_payload, input_payload_size));
+			D(("input_payload=0x%08lx, payload_size=%ld", (U32)input_payload, input_payload_size));
 
 			if(command == SMBreadX)
 			{
-				int data_length;
-				int data_offset;
+				S32 data_length;
+				S32 data_offset;
 
 				PROFILE_PUSH("SMBreadX");
 
@@ -680,9 +680,9 @@ smb_receive_raw (
 			}
 			else
 			{
-				int count_of_bytes_returned;
-				int count_of_bytes_to_read;
-				int buffer_format;
+				S32 count_of_bytes_returned;
+				S32 count_of_bytes_to_read;
+				S32 buffer_format;
 
 				PROFILE_PUSH("SMBread");
 
@@ -920,8 +920,8 @@ smb_receive_raw (
 
 			if(command == SMBreadX)
 			{
-				int data_length;
-				int data_offset;
+				S32 data_length;
+				S32 data_offset;
 
 				data_offset = WVAL(target, 45);
 				SHOWVALUE(data_offset);
@@ -937,9 +937,9 @@ smb_receive_raw (
 			}
 			else
 			{
-				int count_of_bytes_returned;
-				int count_of_bytes_to_read;
-				int buffer_format;
+				S32 count_of_bytes_returned;
+				S32 count_of_bytes_to_read;
+				S32 buffer_format;
 
 				ASSERT( command == SMBread );
 
@@ -1046,17 +1046,17 @@ smb_receive_raw (
 	return result;
 }
 
-static int
+static S32
 smb_receive (
 	struct smb_server *server,
-	int command,
-	int sock_fd,
-	void * input_payload,
-	int payload_size,
-	int * error_ptr)
+	S32 command,
+	S32 sock_fd,
+	PTR input_payload,
+	S32 payload_size,
+	S32 * error_ptr)
 {
-	byte * packet = server->transmit_buffer;
-	int result;
+	U8 * packet = server->transmit_buffer;
+	S32 result;
 
 	ASSERT( error_ptr != NULL );
 	ASSERT( server->max_recv <= server->transmit_buffer_allocation_size );
@@ -1099,34 +1099,34 @@ smb_receive (
 }
 
 /* smb_receive's preconditions also apply here. */
-static int
+static S32
 smb_receive_trans2 (
 	struct smb_server *	server,
-	int					command,
-	int					sock_fd,
-	int *				data_len_ptr,
-	int *				param_len_ptr,
-	char **				data_ptr,
-	char **				param_ptr,
-	int *				error_ptr)
+	S32					command,
+	S32					sock_fd,
+	S32 *				data_len_ptr,
+	S32 *				param_len_ptr,
+	U8 **				data_ptr,
+	U8 **				param_ptr,
+	S32 *				error_ptr)
 {
-	unsigned char *inbuf = server->transmit_buffer;
-	int parameter_displacement;
-	int parameter_count;
-	int parameter_offset;
-	int data_displacement;
-	int data_count;
-	int data_offset;
-	int total_parameter_count;
-	int total_data_count;
+	U8 *inbuf = server->transmit_buffer;
+	S32 parameter_displacement;
+	S32 parameter_count;
+	S32 parameter_offset;
+	S32 data_displacement;
+	S32 data_count;
+	S32 data_offset;
+	S32 total_parameter_count;
+	S32 total_data_count;
 
-	int data_len;
-	int param_len;
-	char * data = NULL;
-	char * param = NULL;
-	int total_data;
-	int total_param;
-	int result;
+	S32 data_len;
+	S32 param_len;
+	U8 *data = NULL;
+	U8 *param = NULL;
+	S32 total_data;
+	S32 total_param;
+	S32 result;
 
 	ASSERT( error_ptr != NULL );
 
@@ -1325,11 +1325,11 @@ smb_release (struct smb_server *server)
 	server->state = CONN_INVALID;
 }
 
-int
-smb_connect (struct smb_server *server, int * error_ptr)
+S32
+smb_connect (struct smb_server *server, S32 * error_ptr)
 {
-	int enabled = TRUE;
-	int result;
+	S32 enabled = TRUE;
+	S32 result;
 
 	PROFILE_OFF();
 
@@ -1361,7 +1361,7 @@ smb_connect (struct smb_server *server, int * error_ptr)
 	/* Wait a certain time period for the connection attempt to succeed? */
 	if(server->timeout > 0)
 	{
-		int non_blocking_io;
+		S32 non_blocking_io;
 		struct timeval tv;
 		fd_set write_fds;
 
@@ -1404,7 +1404,7 @@ smb_connect (struct smb_server *server, int * error_ptr)
 		if (result == 1)
 		{
 			socklen_t len;
-			int error;
+			S32 error;
 
 			error = 0;
 			len = sizeof(error);
@@ -1536,9 +1536,9 @@ smb_connect (struct smb_server *server, int * error_ptr)
  * makes sense, and then close it if necessary.
  */
 void
-smb_check_server_connection(struct smb_server *server, int error)
+smb_check_server_connection(struct smb_server *server, S32 error)
 {
-	int close_connection;
+	S32 close_connection;
 
 	switch(error)
 	{
@@ -1583,18 +1583,18 @@ smb_check_server_connection(struct smb_server *server, int error)
 /* Returns number of bytes received (>= 0) or a negative value in
  * case of error.
  */
-int
+S32
 smb_request (
 	struct smb_server *server,
-	int command,
-	void * input_payload,
-	const void * output_payload,
-	int payload_size,
-	int * error_ptr)
+	S32 command,
+	PTR input_payload,
+	CONST_PTR output_payload,
+	S32 payload_size,
+	S32 * error_ptr)
 {
-	unsigned char *buffer = server->transmit_buffer;
-	int sock_fd = server->mount_data.fd;
-	int len, result;
+	U8 *buffer = server->transmit_buffer;
+	S32 sock_fd = server->mount_data.fd;
+	S32 len, result;
 
 	ASSERT( error_ptr != NULL );
 
@@ -1632,7 +1632,7 @@ smb_request (
 		ASSERT( len > payload_size );
 
 		/* Send SMB message header and payload separately? */
-		if(len > server->smb_write_threshold)
+		if((U32)len > server->smb_write_threshold)
 		{
 			SHOWMSG("sending SMB message and payload separately");
 
@@ -1659,8 +1659,8 @@ smb_request (
 	D(("len = %ld, cmd = 0x%lx, input_payload=0x%08lx, output_payload=0x%08lx, payload_size=%ld",
 		len,
 		buffer[8],
-		(unsigned long)input_payload,
-		(unsigned long)output_payload,
+		(U32)input_payload,
+		(U32)output_payload,
 		payload_size));
 
 	#if defined(DUMP_SMB)
@@ -1713,7 +1713,7 @@ smb_request (
 			iov[0].iov_base	= buffer;
 			iov[0].iov_len	= len;
 
-			iov[1].iov_base	= (void *)output_payload;
+			iov[1].iov_base	= (PTR)output_payload;
 			iov[1].iov_len	= payload_size;
 
 			PROFILE_OFF();
@@ -1760,19 +1760,19 @@ smb_request (
 /* This is not really a trans2 request, we assume that you only have
  * one packet to send.
  */
-int
+S32
 smb_trans2_request (
 	struct smb_server *server,
-	int command,
-	int *data_len,
-	int *param_len,
-	char **data,
-	char **param,
-	int * error_ptr)
+	S32 command,
+	S32 *data_len,
+	S32 *param_len,
+	U8 **data,
+	U8 **param,
+	S32 * error_ptr)
 {
-	unsigned char *buffer = server->transmit_buffer;
-	int sock_fd = server->mount_data.fd;
-	int len, result;
+	U8 *buffer = server->transmit_buffer;
+	S32 sock_fd = server->mount_data.fd;
+	S32 len, result;
 
 	ASSERT( error_ptr != NULL );
 
@@ -1823,12 +1823,12 @@ smb_trans2_request (
  * the transmit buffer has already been set up, ready to be used. This
  * function is called by smb_proc_read_raw().
  */
-int
-smb_request_read_raw (struct smb_server *server, unsigned char *target, int max_len, int * error_ptr)
+S32
+smb_request_read_raw (struct smb_server *server, U8 *target, S32 max_len, S32 * error_ptr)
 {
-	unsigned char *buffer = server->transmit_buffer;
-	int sock_fd = server->mount_data.fd;
-	int len, result;
+	U8 *buffer = server->transmit_buffer;
+	S32 sock_fd = server->mount_data.fd;
+	S32 len, result;
 
 	ASSERT( error_ptr != NULL );
 
@@ -1848,8 +1848,8 @@ smb_request_read_raw (struct smb_server *server, unsigned char *target, int max_
 	len = NETBIOS_HEADER_SIZE + smb_len (buffer);
 
 	D(("len = %ld cmd = 0x%02lx", len, buffer[8]));
-	D(("target=%lx, max_len=%ld", (unsigned int) target, max_len));
-	D(("buffer=%lx, sock=%lx", (unsigned int) buffer, (unsigned int) sock_fd));
+	D(("target=%lx, max_len=%ld", (U32) target, max_len));
+	D(("buffer=%lx, sock=%lx", (U32) buffer, (U32) sock_fd));
 
 	#if defined(DUMP_SMB)
 	dump_netbios_header(__FILE__,__LINE__,buffer,NULL,0);
@@ -1883,12 +1883,12 @@ smb_request_read_raw (struct smb_server *server, unsigned char *target, int max_
 /* smb_request_write_raw assumes that the request SMBwriteBraw has been
  * completed successfully, so that we can send the raw data now.
  */
-int
-smb_request_write_raw (struct smb_server *server, unsigned const char *source, int length, int * error_ptr)
+S32
+smb_request_write_raw (struct smb_server *server, const U8 * source, S32 length, S32 * error_ptr)
 {
-	byte nb_header[NETBIOS_HEADER_SIZE];
-	int sock_fd = server->mount_data.fd;
-	int result;
+	U8 nb_header[NETBIOS_HEADER_SIZE];
+	S32 sock_fd = server->mount_data.fd;
+	S32 result;
 
 	if (server->state != CONN_VALID)
 	{
@@ -1957,7 +1957,7 @@ smb_request_write_raw (struct smb_server *server, unsigned const char *source, i
 		iov[0].iov_base	= nb_header;
 		iov[0].iov_len	= NETBIOS_HEADER_SIZE;
 
-		iov[1].iov_base	= (void *)source;
+		iov[1].iov_base	= (PTR)source;
 		iov[1].iov_len	= length;
 
 		PROFILE_OFF();

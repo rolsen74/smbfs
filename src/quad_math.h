@@ -33,6 +33,8 @@
 #ifndef _QUAD_MATH_H
 #define _QUAD_MATH_H
 
+#include "smbfs_types.h"
+
 /****************************************************************************/
 
 #ifndef EXEC_TYPES_H
@@ -43,19 +45,19 @@
 
 typedef struct
 {
-	ULONG High;
-	ULONG Low;
+	U32 High;
+	U32 Low;
 } QUAD;
 
 /****************************************************************************/
 
-void multiply_32_by_32_to_64(ULONG ab,ULONG cd,QUAD * product);
-ULONG multiply_64_by_32_to_64(const QUAD * const abcd,ULONG ef,QUAD * abcdef);
-ULONG divide_64_by_32(const QUAD * const dividend,ULONG divisor,QUAD * quotient);
-ULONG add_64_plus_32_to_64(const QUAD * const a,ULONG b,QUAD * ab);
-ULONG add_64_plus_64_to_64(const QUAD * const a,const QUAD * const b,QUAD * ab);
-ULONG subtract_64_from_64_to_64(const QUAD * const minuend,const QUAD * const subtrahend,QUAD * difference);
-int compare_64_to_64(const QUAD * const a,const QUAD * const b);
+void multiply_32_by_32_to_64(U32 ab,U32 cd,QUAD * product);
+U32 multiply_64_by_32_to_64(const QUAD * const abcd,U32 ef,QUAD * abcdef);
+U32 divide_64_by_32(const QUAD * const dividend,U32 divisor,QUAD * quotient);
+U32 add_64_plus_32_to_64(const QUAD * const a,U32 b,QUAD * ab);
+U32 add_64_plus_64_to_64(const QUAD * const a,const QUAD * const b,QUAD * ab);
+U32 subtract_64_from_64_to_64(const QUAD * const minuend,const QUAD * const subtrahend,QUAD * difference);
+S32 compare_64_to_64(const QUAD * const a,const QUAD * const b);
 
 /****************************************************************************/
 

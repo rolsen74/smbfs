@@ -37,15 +37,15 @@
 /****************************************************************************/
 
 /* This function comes from Harry S. Warren, Jr.'s book "Hacker's delight". */
-static INLINE int
-carry(ULONG x, ULONG y)
+static INLINE S32
+carry(U32 x, U32 y)
 {
-	int result;
-	ULONG z;
+	S32 result;
+	U32 z;
 
 	z = (x & y) | ((x | y) & ~(x + y));
 
-	result = ((LONG)z) < 0 ? 1 : 0;
+	result = ((S32)z) < 0 ? 1 : 0;
 
 	return(result);
 }
@@ -56,9 +56,9 @@ carry(ULONG x, ULONG y)
  * Computes the high-order half of the 64-bit product, unsigned. Derived
  * from Knuth's Algorithm M.
  */
-static ULONG mulhu (ULONG u, ULONG v)
+static U32 mulhu (U32 u, U32 v)
 {
-	ULONG u0, u1, v0, v1, w0, w1, w2, t;
+	U32 u0, u1, v0, v1, w0, w1, w2, t;
 
 	u0 = u & 0xFFFF;
 	u1 = u >> 16;
@@ -79,7 +79,7 @@ static ULONG mulhu (ULONG u, ULONG v)
 
 /* Multiply two 32-bit numbers, yielding a 64-bit result value. */
 void
-multiply_32_by_32_to_64(ULONG ab,ULONG cd,QUAD * product)
+multiply_32_by_32_to_64(U32 ab,U32 cd,QUAD * product)
 {
 	product->High	= mulhu(ab,cd);
 	product->Low	= ab * cd;
@@ -89,12 +89,12 @@ multiply_32_by_32_to_64(ULONG ab,ULONG cd,QUAD * product)
  * 64-bit product. Returns the most significant component of the product,
  * which is effectively the 32-bit overflow from the 96-bit product.
  */
-ULONG
-multiply_64_by_32_to_64(const QUAD * const abcd,ULONG ef,QUAD * abcdef)
+U32
+multiply_64_by_32_to_64(const QUAD * const abcd,U32 ef,QUAD * abcdef)
 {
 	QUAD cdef;
 	QUAD abef;
-	ULONG ab,cd;
+	U32 ab,cd;
 
 	/* Split the factors so that the following is true:
 	 *
@@ -124,12 +124,12 @@ multiply_64_by_32_to_64(const QUAD * const abcd,ULONG ef,QUAD * abcdef)
 /* Divide a 64-bit integer by a 32-bit integer, filling in a 64-bit quotient
  * and returning a 32-bit remainder.
  */
-ULONG
-divide_64_by_32(const QUAD * const dividend,ULONG divisor,QUAD * quotient)
+U32
+divide_64_by_32(const QUAD * const dividend,U32 divisor,QUAD * quotient)
 {
 	QUAD dividend_cdef = (*dividend);
-	ULONG dividend_ab = 0;
-	int i;
+	U32 dividend_ab = 0;
+	S32 i;
 
 	quotient->High = quotient->Low = 0;
 
@@ -182,8 +182,8 @@ divide_64_by_32(const QUAD * const dividend,ULONG divisor,QUAD * quotient)
 /* Add an unsigned 32-bit quantity to a 64-bit quantity, yielding a
  * 64-bit sum.
  */
-ULONG
-add_64_plus_32_to_64(const QUAD * const a,ULONG b,QUAD * ab)
+U32
+add_64_plus_32_to_64(const QUAD * const a,U32 b,QUAD * ab)
 {
 	QUAD b_quad;
 
@@ -198,10 +198,10 @@ add_64_plus_32_to_64(const QUAD * const a,ULONG b,QUAD * ab)
 /* Add an unsigned 64-bit quantity to a 64-bit quantity, yielding a
  * 64-bit sum.
  */
-ULONG
+U32
 add_64_plus_64_to_64(const QUAD * const a,const QUAD * const b,QUAD * ab)
 {
-	ULONG low,high,overflow = 0;
+	U32 low,high,overflow = 0;
 
 	/* Add the first summand to the least significant
 	 * component of the second summand and check for
@@ -231,7 +231,7 @@ add_64_plus_64_to_64(const QUAD * const a,const QUAD * const b,QUAD * ab)
  * 64-bit integer difference, returning a 32-bit integer that indicates
  * whether an underflow occurred.
  */
-ULONG
+U32
 subtract_64_from_64_to_64(const QUAD * const minuend,const QUAD * const subtrahend,QUAD * difference)
 {
 	QUAD extended_minuend;
@@ -273,10 +273,10 @@ subtract_64_from_64_to_64(const QUAD * const minuend,const QUAD * const subtrahe
 /****************************************************************************/
 
 /* Compare two unsigned 64-bit integers in the manner of strcmp(). */
-int
+S32
 compare_64_to_64(const QUAD * const a,const QUAD * const b)
 {
-	int result;
+	S32 result;
 
 	if(a->High < b->High)
 	{

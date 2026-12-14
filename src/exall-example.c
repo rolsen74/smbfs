@@ -30,9 +30,11 @@
  * shell "Break" command.
  */
 
+#include "smbfs_types.h"
 #include <exec/types.h>
 #include <exec/ports.h>
 #include <exec/memory.h>
+#include <exec/exectags.h>
 
 #include <dos/dos.h>
 #include <dos/dosextens.h>
@@ -62,33 +64,41 @@ extern struct Library *DOSBase;
 
 #define BUFFSIZE 4096
 
+/* This example exercises the legacy ExAll DOS packet interface. */
+#if defined(__GNUC__) && defined(__amigaos4__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 int
-main(int argc,char *argv[])
+main(int argc,STR argv[])
 {
 	struct
 	{
-		STRPTR	Name;
-		STRPTR	Pattern;
+		STR	Name;
+		STR	Pattern;
 		LONG *	BufferSize;
-		STRPTR	Type;
+		STR	Type;
 		LONG *	MaxEntries;
 	} args;
 
 	struct RDArgs * rda;
 	BPTR obj_lock;
-	LONG res2, more;
+	S32 res2, more;
 	struct ExAllData *buffer = NULL;
 	struct ExAllData *ead;
 	struct ExAllControl *control = NULL;
-	LONG rc = RETURN_ERROR;
+	S32 rc = RETURN_ERROR;
 	char pattern[256];
-	ULONG total_num_entries = 0;
-	int max_entries = 0;
-	int buffer_size = 0;
-	int type;
-	int i;
+	U32 total_num_entries = 0;
+	S32 max_entries = 0;
+	S32 buffer_size = 0;
+	S32 type;
+	S32 i;
 
 	memset(&args,0,sizeof(args));
+
+	(void)argc;
 
 	rda = ReadArgs("NAME/A,PATTERN/K,BUF=BUFFER/K/N,TYPE/K,MAXENTRIES/K/N", (LONG *)&args, NULL);
 	if (rda == NULL)
@@ -105,9 +115,9 @@ main(int argc,char *argv[])
 	if (args.Type != NULL)
 	{
 		char key[16]; /* Enough for "protection". */
-		int c;
+		S32 c;
 
-		for (i = 0 ; i < (int)sizeof(key)-1 ; i++)
+		for (i = 0 ; i < (S32)sizeof(key)-1 ; i++)
 		{
 			c = args.Type[i];
 			if(c == '\0')
@@ -177,7 +187,8 @@ main(int argc,char *argv[])
 
 	/* control MUST be allocated by AllocDosObject! */
 	control = (struct ExAllControl *) AllocDosObject(DOS_EXALLCONTROL, NULL);
-	buffer = (struct ExAllData *) AllocMem(buffer_size, MEMF_PUBLIC|MEMF_CLEAR);
+	buffer = AllocVecTags(buffer_size, AVT_Type, MEMF_SHARED,
+		AVT_ClearWithValue, 0, TAG_END);
 
 	/* always check allocations! */
 	if (control == NULL || buffer == NULL)
@@ -283,7 +294,7 @@ main(int argc,char *argv[])
 				{
 					if((ead->ed_Prot & (1 << i)) == 0)
 					{
-						int offset;
+						S32 offset;
 
 						if(i < 12)
 							offset = 12 - i;
@@ -386,10 +397,14 @@ main(int argc,char *argv[])
 		FreeArgs(rda);
 
 	if (buffer != NULL)
-		FreeMem(buffer, buffer_size);
+		FreeVec(buffer);
 
 	if (control != NULL)
 		FreeDosObject(DOS_EXALLCONTROL, control);
 
 	return(rc);
 }
+
+#if defined(__GNUC__) && defined(__amigaos4__)
+#pragma GCC diagnostic pop
+#endif

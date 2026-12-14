@@ -50,7 +50,7 @@ static INLINE struct splay_node *
 splay(splay_key_compare_t compare, struct splay_node * t, const splay_key_t key)
 {
 	struct splay_node N, *l, *r, *y;
-	int d;
+	S32 d;
 
 	memset(&N, 0, sizeof(N));
 
@@ -132,7 +132,7 @@ splay_tree_add(struct splay_tree * tree, struct splay_node * new_node)
 	if(tree->st_root != NULL)
 	{
 		struct splay_node * t;
-		int d;
+		S32 d;
 
 		t = splay(compare, tree->st_root, new_node->sn_key);
 
@@ -309,7 +309,7 @@ splay_tree_find(struct splay_tree * tree, const splay_key_t key)
 	splay_key_compare_t compare;
 	struct splay_node * found = NULL;
 	struct splay_node * t;
-	int d;
+	S32 d;
 
 	ASSERT(tree != NULL);
 

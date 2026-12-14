@@ -51,12 +51,12 @@
 /*****************************************************************************/
 
 /* This can be used to enable or disable the SMB packet dump output. */
-static int dump_smb_enabled;
+static S32 dump_smb_enabled;
 
 /* This is for controlling how much output is produced. Higher
  * numbers yield more output.
  */
-static int dump_smb_level;
+static S32 dump_smb_level;
  
 /* This is where the output should go. It could be a file. */
 static BPTR dump_smb_file;
@@ -68,57 +68,57 @@ static BOOL dump_smb_stdout;
  * sent to the server. The server will respond to it, but the message does
  * not contain the subcommand code of the request which started it.
  */
-static int last_smb_com_transaction_subcommand = -1;
+static S32 last_smb_com_transaction_subcommand = -1;
 
 /* This keeps track of the information level specified when directory
  * contents were to be retrieved by the TRANS2_FIND_FIRST2 command.
  * The data will be returned, but it's not repeated in the
  * server response message.
  */
-static int last_trans2_find_information_level = -1;
+static S32 last_trans2_find_information_level = -1;
 
 /*****************************************************************************/
 
-static unsigned long next_data_dword(const unsigned char * data,int * offset_ptr)
+static U32 next_data_dword(const U8 * data,S32 * offset_ptr)
 {
-	int offset = (*offset_ptr);
-	unsigned long result;
+	S32 offset = (*offset_ptr);
+	U32 result;
 
 	result =
-		(((unsigned long)data[offset + 3]) << 24) |
-		(((unsigned long)data[offset + 2]) << 16) |
-		(((unsigned long)data[offset + 1]) <<  8) |
-		  (unsigned long)data[offset + 0];
+		(((U32)data[offset + 3]) << 24) |
+		(((U32)data[offset + 2]) << 16) |
+		(((U32)data[offset + 1]) <<  8) |
+		  (U32)data[offset + 0];
 
 	(*offset_ptr) = offset + 4;
 
 	return(result);
 }
 
-static void next_data_qword(const unsigned char * data,unsigned long *qwords,int * offset_ptr)
+static void next_data_qword(const U8 * data,U32 *qwords,S32 * offset_ptr)
 {
 	qwords[1] = next_data_dword(data,offset_ptr);
 	qwords[0] = next_data_dword(data,offset_ptr);
 }
 
-static unsigned short next_data_word(const unsigned char * data,int * offset_ptr)
+static U16 next_data_word(const U8 * data,S32 * offset_ptr)
 {
-	int offset = (*offset_ptr);
-	unsigned short result;
+	S32 offset = (*offset_ptr);
+	U16 result;
 
 	result =
-		(((unsigned short)data[offset+1]) << 8) |
-		  (unsigned short)data[offset+0];
+		(((U16)data[offset+1]) << 8) |
+		  (U16)data[offset+0];
 
 	(*offset_ptr) = offset + 2;
 
 	return(result);
 }
 
-static unsigned char next_data_byte(const unsigned char * data,int * offset_ptr)
+static U8 next_data_byte(const U8 * data,S32 * offset_ptr)
 {
-	int offset = (*offset_ptr);
-	unsigned char result;
+	S32 offset = (*offset_ptr);
+	U8 result;
 
 	result = data[offset];
 
@@ -127,10 +127,10 @@ static unsigned char next_data_byte(const unsigned char * data,int * offset_ptr)
 	return(result);
 }
 
-static const unsigned char * next_data_bytes(const unsigned char * data,int num_bytes,int * offset_ptr)
+static const U8 * next_data_bytes(const U8 * data,S32 num_bytes,S32 * offset_ptr)
 {
-	int offset = (*offset_ptr);
-	const unsigned char * result;
+	S32 offset = (*offset_ptr);
+	const U8 * result;
 
 	result = &data[offset];
 
@@ -139,33 +139,33 @@ static const unsigned char * next_data_bytes(const unsigned char * data,int num_
 	return(result);
 }
 
-static const unsigned char * next_data_words(const unsigned char * data,int num_words,int * offset_ptr)
+static const U8 * next_data_words(const U8 * data,S32 num_words,S32 * offset_ptr)
 {
 	return(next_data_bytes(data,2 * num_words,offset_ptr));
 }
 
-static void skip_data_bytes(const unsigned char * data,int num_bytes,int * offset_ptr)
+static void skip_data_bytes(S32 num_bytes,S32 * offset_ptr)
 {
 	(*offset_ptr) = (*offset_ptr) + num_bytes;
 }
 
-static void skip_data_words(const unsigned char * data,int num_words,int * offset_ptr)
+static void skip_data_words(S32 num_words,S32 * offset_ptr)
 {
-	skip_data_bytes(data,2 * num_words,offset_ptr);
+	skip_data_bytes(2 * num_words,offset_ptr);
 }
 
 /*****************************************************************************/
 
-static int
-fill_header(const unsigned char * packet,int length,struct smb_header * header)
+static S32
+fill_header(const U8 * packet,S32 length,struct smb_header * header)
 {
-	int num_bytes_read;
-	int offset = 0;
+	S32 num_bytes_read;
+	S32 offset = 0;
 	
-	memset(header,0,sizeof(header));
+	memset(header,0,sizeof(*header));
 
 	header->raw_packet_size = length;
-	header->raw_packet = (char *)packet;
+	header->raw_packet = packet;
 
 	memmove(header->signature,next_data_bytes(packet,4,&offset),4);
 	header->command = next_data_byte(packet,&offset);
@@ -173,8 +173,8 @@ fill_header(const unsigned char * packet,int length,struct smb_header * header)
 	header->flags = next_data_byte(packet,&offset);
 	header->flags2 = next_data_word(packet,&offset);
 	header->extra.pid_high = next_data_word(packet,&offset);
-	memmove(header->extra.signature,next_data_words(packet,4,&offset),sizeof(unsigned short) * 4);
-	skip_data_words(packet,1,&offset);
+	memmove(header->extra.signature,next_data_words(packet,4,&offset),sizeof(U16) * 4);
+	skip_data_words(1,&offset);
 	header->tid = next_data_word(packet,&offset);
 	header->pid = next_data_word(packet,&offset);
 	header->uid = next_data_word(packet,&offset);
@@ -182,11 +182,11 @@ fill_header(const unsigned char * packet,int length,struct smb_header * header)
 
 	header->num_parameter_words = next_data_byte(packet,&offset);
 	header->parameter_offset = offset;
-	header->parameters = (unsigned char *)next_data_words(packet,header->num_parameter_words,&offset);
+	header->parameters = next_data_words(packet,header->num_parameter_words,&offset);
 
 	header->num_data_bytes = next_data_word(packet,&offset);
 	header->data_offset = offset;
-	header->data = (unsigned char *)next_data_bytes(packet,header->num_data_bytes,&offset);
+	header->data = next_data_bytes(packet,header->num_data_bytes,&offset);
 
 	num_bytes_read = offset;
 
@@ -195,10 +195,10 @@ fill_header(const unsigned char * packet,int length,struct smb_header * header)
 
 /*****************************************************************************/
 
-static int
-is_smb_andx_command(unsigned char command)
+static S32
+is_smb_andx_command(U8 command)
 {
-	static const unsigned char andx_commands[9] =
+	static const U8 andx_commands[9] =
 	{
 		SMB_COM_LOCKING_ANDX,
 		SMB_COM_OPEN_ANDX,
@@ -211,8 +211,8 @@ is_smb_andx_command(unsigned char command)
 		SMB_COM_NT_CREATE_ANDX
 	};
 	
-	int result = 0;
-	int i;
+	S32 result = 0;
+	S32 i;
 	
 	for(i = 0 ; i < 9 ; i++)
 	{
@@ -228,10 +228,10 @@ is_smb_andx_command(unsigned char command)
 
 /*****************************************************************************/
 
-static const char *
-get_smb_transaction2_subcommand_name(int command)
+static CONST_STR
+get_smb_transaction2_subcommand_name(S32 command)
 {
-	static const struct { int code ; const char * name; } code_name_tab[] =
+	static const struct { S32 code ; CONST_STR name; } code_name_tab[] =
 	{
 		{ TRANS2_OPEN2, "TRANS2_OPEN2" },
 		{ TRANS2_FIND_FIRST2, "TRANS2_FIND_FIRST2" },
@@ -250,8 +250,8 @@ get_smb_transaction2_subcommand_name(int command)
 		{ -1, NULL }
 	};
 
-	const char * result = NULL;
-	int i;
+	CONST_STR result = NULL;
+	S32 i;
 
 	for(i = 0 ; code_name_tab[i].code != -1 ; i++)
 	{
@@ -267,10 +267,10 @@ get_smb_transaction2_subcommand_name(int command)
 
 /*****************************************************************************/
 
-static const char *
-get_smb_command_name(unsigned char command)
+static CONST_STR
+get_smb_command_name(U8 command)
 {
-	static const struct { int code; const char * name; } code_name_tab[] =
+	static const struct { S32 code; CONST_STR name; } code_name_tab[] =
 	{
 		{ SMB_COM_CREATE_DIRECTORY, "CREATE_DIRECTORY" },
 		{ SMB_COM_DELETE_DIRECTORY, "DELETE_DIRECTORY" },
@@ -350,8 +350,8 @@ get_smb_command_name(unsigned char command)
 		{ -1, NULL }
 	};
 	
-	const char * result = NULL;
-	int i;
+	CONST_STR result = NULL;
+	S32 i;
 	
 	for(i = 0 ; code_name_tab[i].code != -1 ; i++)
 	{
@@ -383,7 +383,7 @@ init_line_buffer(struct line_buffer *lb)
 }
 
 static void
-set_line_buffer(struct line_buffer *lb,int c,size_t len)
+set_line_buffer(struct line_buffer *lb,S32 c,size_t len)
 {
 	if(len > sizeof(lb->line)-1)
 		len = sizeof(lb->line)-1;
@@ -395,7 +395,7 @@ set_line_buffer(struct line_buffer *lb,int c,size_t len)
 }
 
 static void
-copy_string_to_line_buffer(struct line_buffer *lb,const char *str,size_t len,size_t pos)
+copy_string_to_line_buffer(struct line_buffer *lb,CONST_STR str,size_t len,size_t pos)
 {
 	if(pos+len > sizeof(lb->line)-1)
 	{
@@ -418,7 +418,7 @@ copy_string_to_line_buffer(struct line_buffer *lb,const char *str,size_t len,siz
 }
 
 static void
-add_lb_flag(struct line_buffer *lb,const char * str)
+add_lb_flag(struct line_buffer *lb,CONST_STR str)
 {
 	size_t len = strlen(str);
 
@@ -450,17 +450,17 @@ add_lb_flag(struct line_buffer *lb,const char * str)
 /*****************************************************************************/
 
 static void
-print_smb_data(struct line_buffer * lb,int num_data_bytes_left,const unsigned char * data_bytes)
+print_smb_data(struct line_buffer * lb,S32 num_data_bytes_left,const U8 * data_bytes)
 {
 	if(num_data_bytes_left > 0)
 	{
-		int row_offset = 0;
+		S32 row_offset = 0;
 		char format_buffer[20];
 		char dword_buffer[20];
-		int num_bytes_per_row,dword_pos;
+		S32 num_bytes_per_row,dword_pos;
 		size_t dword_buffer_len;
-		unsigned char c;
-		int c_pos;
+		U8 c;
+		S32 c_pos;
 
 		while(num_data_bytes_left > 0)
 		{
@@ -510,7 +510,7 @@ print_smb_data(struct line_buffer * lb,int num_data_bytes_left,const unsigned ch
 				if(c < ' ' || c == 127 || (128 <= c && c <= 160))
 					c = '.';
 
-				copy_string_to_line_buffer(lb,(char *)&c,1,c_pos);
+				copy_string_to_line_buffer(lb,(STR)&c,1,c_pos);
 				c_pos++;
 
 				/* If we have converted four bytes to hexadecimal
@@ -540,7 +540,7 @@ print_smb_data(struct line_buffer * lb,int num_data_bytes_left,const unsigned ch
 /*****************************************************************************/
 
 static const struct tm *
-convert_smb_date_time_to_tm(unsigned short smb_date,unsigned short smb_time)
+convert_smb_date_time_to_tm(U16 smb_date,U16 smb_time)
 {
 	static struct tm tm;
 
@@ -560,7 +560,7 @@ convert_smb_date_time_to_tm(unsigned short smb_date,unsigned short smb_time)
 /*****************************************************************************/
 
 static const struct tm *
-convert_filetime_to_tm(const unsigned long * qword)
+convert_filetime_to_tm(const U32 * qword)
 {
 	const QUAD adjust_by_369_years = { 0x00000002,0xb6109100 };
 	QUAD long_date;
@@ -588,8 +588,8 @@ convert_filetime_to_tm(const unsigned long * qword)
 
 /*****************************************************************************/
 
-static const char *
-convert_filetime_to_string(const unsigned long * qword)
+static CONST_STR
+convert_filetime_to_string(const U32 * qword)
 {
 	static char string[40];
 	const struct tm * tm;
@@ -605,8 +605,8 @@ convert_filetime_to_string(const unsigned long * qword)
 
 /*****************************************************************************/
 
-static const char *
-convert_smb_date_time_to_string(unsigned short smb_date,unsigned short smb_time)
+static CONST_STR
+convert_smb_date_time_to_string(U16 smb_date,U16 smb_time)
 {
 	static char string[40];
 	const struct tm * tm;
@@ -622,8 +622,8 @@ convert_smb_date_time_to_string(unsigned short smb_date,unsigned short smb_time)
 
 /*****************************************************************************/
 
-static const char *
-convert_utime_to_string(unsigned long utime)
+static CONST_STR
+convert_utime_to_string(U32 utime)
 {
 	static char string[40];
 	const struct tm * tm;
@@ -640,13 +640,13 @@ convert_utime_to_string(unsigned long utime)
 
 /*****************************************************************************/
 
-static const char *
-convert_qword_to_string(const unsigned long *qword)
+static CONST_STR
+convert_qword_to_string(const U32 *qword)
 {
 	static char string[40];
 	QUAD number;
-	unsigned long n;
-	int len;
+	U32 n;
+	S32 len;
 
 	number.High = qword[0];
 	number.Low = qword[1];
@@ -669,18 +669,18 @@ convert_qword_to_string(const unsigned long *qword)
 /*****************************************************************************/
 
 static void
-print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packet_source,int num_parameter_bytes,
-	const unsigned char * parameters,int num_data_bytes,const unsigned char * data)
+print_smb_transaction2_subcommand(S32 command,enum smb_packet_source_t smb_packet_source,
+	const U8 * parameters,S32 num_data_bytes,const U8 * data)
 {
 	if(command == TRANS2_FIND_FIRST2 && smb_packet_source == smb_packet_from_consumer)
 	{
-		int search_attributes;
-		int search_count;
-		int flags;
-		int information_level;
-		unsigned long search_storage_type;
-		const char * file_name;
-		int offset = 0;
+		S32 search_attributes;
+		S32 search_count;
+		S32 flags;
+		S32 information_level;
+		U32 search_storage_type;
+		CONST_STR file_name;
+		S32 offset = 0;
 
 		search_attributes = next_data_word(parameters,&offset);
 		FPrintf(dump_smb_file,"search attributes = 0x%04lx\n",search_attributes);
@@ -750,7 +750,7 @@ print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packe
 		if(search_storage_type == 0x00000040)
 			FPrintf(dump_smb_file,"                      FILE_NON_DIRECTORY_FILE\n");
 
-		file_name = next_data_bytes(parameters,0,&offset);
+		file_name = (CONST_STR)next_data_bytes(parameters,0,&offset);
 
 		FPrintf(dump_smb_file,"file name = '%s'\n",file_name);
 
@@ -760,13 +760,13 @@ print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packe
 	}
 	else if (command == TRANS2_FIND_NEXT2 && smb_packet_source == smb_packet_from_consumer)
 	{
-		int sid;
-		int search_count;
-		unsigned long resume_key;
-		int flags;
-		int information_level;
-		const char * file_name;
-		int offset = 0;
+		S32 sid;
+		S32 search_count;
+		U32 resume_key;
+		S32 flags;
+		S32 information_level;
+		CONST_STR file_name;
+		S32 offset = 0;
 
 		sid = next_data_word(parameters,&offset);
 
@@ -816,7 +816,7 @@ print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packe
 		if(flags & 0x0010)
 			FPrintf(dump_smb_file,"        SMB_FIND_WITH_BACKUP_INTENT\n");
 
-		file_name = next_data_bytes(parameters,0,&offset);
+		file_name = (CONST_STR)next_data_bytes(parameters,0,&offset);
 
 		FPrintf(dump_smb_file,"file name = '%s'\n",file_name);
 
@@ -826,12 +826,12 @@ print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packe
 	}
 	else if (smb_packet_source == smb_packet_to_consumer && (command == TRANS2_FIND_FIRST2 || command == TRANS2_FIND_NEXT2))
 	{
-		int sid;
-		int search_count;
-		int end_of_search;
-		int ea_error_offset;
-		int last_name_offset;
-		int offset = 0;
+		S32 sid;
+		S32 search_count;
+		S32 end_of_search;
+		S32 ea_error_offset;
+		S32 last_name_offset;
+		S32 offset = 0;
 
 		if(command == TRANS2_FIND_FIRST2)
 		{
@@ -854,28 +854,28 @@ print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packe
 		/* SMB_FIND_FILE_BOTH_DIRECTORY_INFO */
 		if(num_data_bytes > 0 && last_trans2_find_information_level == 0x0104)
 		{
-			unsigned long next_entry_offset;
-			unsigned long file_index;
-			unsigned long creation_time[2];	// FILETIME
-			unsigned long last_access_time[2];	// FILETIME
-			unsigned long last_write_time[2];	// FILETIME
-			unsigned long last_change_time[2];	// FILETIME
-			unsigned long end_of_file[2];	// LARGE_INTEGER
-			unsigned long allocation_size[2];	// LARGE_INTEGER
-			unsigned long ext_file_attributes;	// SMB_EXT_FILE_ATTR
-			unsigned long file_name_length;
-			unsigned long ea_size;
-			int short_name_length;	// UCHAR
-			int reserved;	// UCHAR
-			const char * short_name; // WCHAR
-			const char * file_name; // SMB_STRING
+			U32 next_entry_offset;
+			U32 file_index;
+			U32 creation_time[2];	// FILETIME
+			U32 last_access_time[2];	// FILETIME
+			U32 last_write_time[2];	// FILETIME
+			U32 last_change_time[2];	// FILETIME
+			U32 end_of_file[2];	// LARGE_INTEGER
+			U32 allocation_size[2];	// LARGE_INTEGER
+			U32 ext_file_attributes;	// SMB_EXT_FILE_ATTR
+			U32 file_name_length;
+			U32 ea_size;
+			S32 short_name_length;	// UCHAR
+			S32 reserved;	// UCHAR
+			const U8 *short_name; // WCHAR
+			CONST_STR file_name; // SMB_STRING
 			struct line_buffer lb;
-			int unicode_char;
-			int unicode_offset;
-			int output_offset;
-			int entry_count = 0;
-			int entry_offset = 0;
-			int next_offset;
+			S32 unicode_char;
+			S32 unicode_offset;
+			S32 output_offset;
+			S32 entry_count = 0;
+			S32 entry_offset = 0;
+			S32 next_offset;
 
 			while(entry_offset < num_data_bytes && entry_count < search_count)
 			{
@@ -900,7 +900,7 @@ print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packe
 				short_name_length = next_data_byte(data,&entry_offset);
 				reserved = next_data_byte(data,&entry_offset);
 				short_name = next_data_bytes(data,24,&entry_offset);
-				file_name = next_data_bytes(data,0,&entry_offset);
+				file_name = (CONST_STR)next_data_bytes(data,0,&entry_offset);
 
 				FPrintf(dump_smb_file,"\tnext entry offset = %ld\n",next_entry_offset);
 				FPrintf(dump_smb_file,"\tfile index = 0x%08lx\n",file_index);
@@ -1007,20 +1007,20 @@ print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packe
 		/* SMB_INFO_STANDARD */
 		else if (num_data_bytes > 0 && last_trans2_find_information_level == 0x0001)
 		{
-			unsigned long resume_key;
-			unsigned short creation_date;
-			unsigned short creation_time;
-			unsigned short last_access_date;
-			unsigned short last_access_time;
-			unsigned short last_write_date;
-			unsigned short last_write_time;
-			unsigned long file_data_size;
-			unsigned long allocation_size;
-			unsigned short file_attributes;
-			unsigned char file_name_length;
-			const char * file_name;
-			int entry_count = 0;
-			int entry_offset = 0;
+			U32 resume_key;
+			U16 creation_date;
+			U16 creation_time;
+			U16 last_access_date;
+			U16 last_access_time;
+			U16 last_write_date;
+			U16 last_write_time;
+			U32 file_data_size;
+			U32 allocation_size;
+			U16 file_attributes;
+			U8 file_name_length;
+			CONST_STR file_name;
+			S32 entry_count = 0;
+			S32 entry_offset = 0;
 
 			while(entry_offset < num_data_bytes && entry_count < search_count)
 			{
@@ -1037,7 +1037,7 @@ print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packe
 				allocation_size = next_data_dword(data,&entry_offset);
 				file_attributes = next_data_dword(data,&entry_offset);
 				file_name_length = next_data_byte(data,&entry_offset);
-				file_name = (char *)next_data_bytes(data,file_name_length,&entry_offset);
+				file_name = (STR)next_data_bytes(data,file_name_length,&entry_offset);
 
 				FPrintf(dump_smb_file,"\tresume key = 0x%08lx\n",resume_key);
 				FPrintf(dump_smb_file,"\tcreation date = 0x%04lx\n",creation_date);
@@ -1153,11 +1153,11 @@ print_smb_transaction2_subcommand(int command,enum smb_packet_source_t smb_packe
  * SEARCH (SMBsearch, 0x81)
  */
 static void
-print_smb_contents(const struct smb_header * header,int command,enum smb_packet_source_t smb_packet_source,
-	int num_parameter_words,const unsigned char * parameters,int num_data_bytes,const unsigned char * data)
+print_smb_contents(const struct smb_header * header,S32 command,enum smb_packet_source_t smb_packet_source,
+	S32 num_parameter_words,const U8 * parameters,S32 num_data_bytes,const U8 * data)
 {
-	unsigned short vwv[256];
-	int i,j;
+	U16 vwv[256];
+	S32 i,j;
 	
 	if(num_parameter_words < 0)
 		num_parameter_words = 0;
@@ -1170,7 +1170,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	memset(vwv,0,sizeof(vwv));
 
 	for(i = j = 0 ; i < num_parameter_words ; i++, j += 2)
-		vwv[i] = (((int)parameters[j+1]) << 8) + parameters[j];
+		vwv[i] = (((S32)parameters[j+1]) << 8) + parameters[j];
 
 	if (command == SMB_COM_CREATE_DIRECTORY)
 	{
@@ -1209,8 +1209,8 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
 			char filename[256];
-			int access_mode;
-			int search_attribute;
+			S32 access_mode;
+			S32 search_attribute;
 
 			if(num_data_bytes > 255)
 				num_data_bytes = 255;
@@ -1338,8 +1338,8 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		}
 		else
 		{
-			int access_mode;
-			int file_attributes;
+			S32 access_mode;
+			S32 file_attributes;
 
 			if(num_parameter_words <= 0)
 				return;
@@ -1370,10 +1370,10 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			if(file_attributes & 0x0020)
 				FPrintf(dump_smb_file,"                  SMB_FILE_ATTRIBUTE_ARCHIVE\n");
 
-			FPrintf(dump_smb_file,"last modified = 0x%08lx\n",(((unsigned long)vwv[3]) << 16) | vwv[2]);
-			FPrintf(dump_smb_file,"                %s\n",convert_utime_to_string((((unsigned long)vwv[3]) << 16) | vwv[2]));
+			FPrintf(dump_smb_file,"last modified = 0x%08lx\n",(((U32)vwv[3]) << 16) | vwv[2]);
+			FPrintf(dump_smb_file,"                %s\n",convert_utime_to_string((((U32)vwv[3]) << 16) | vwv[2]));
 
-			FPrintf(dump_smb_file,"file size = %lu\n",(((unsigned long )vwv[5]) << 16) | vwv[4]);
+			FPrintf(dump_smb_file,"file size = %lu\n",(((U32 )vwv[5]) << 16) | vwv[4]);
 
 			access_mode = vwv[6];
 			FPrintf(dump_smb_file,"access mode = 0x%04lx\n",access_mode);
@@ -1478,7 +1478,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
 			char filename[256];
-			int file_attributes;
+			S32 file_attributes;
 			
 			if(num_data_bytes > 255)
 				num_data_bytes = 255;
@@ -1510,8 +1510,8 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			if(file_attributes & 0x0020)
 				FPrintf(dump_smb_file,"                  SMB_FILE_ATTRIBUTE_ARCHIVE\n");
 
-			FPrintf(dump_smb_file,"creation time = 0x%08lx\n",(((unsigned long)vwv[2]) << 16) | vwv[1]);
-			FPrintf(dump_smb_file,"                %s\n",convert_utime_to_string((((unsigned long)vwv[2]) << 16) | vwv[1]));
+			FPrintf(dump_smb_file,"creation time = 0x%08lx\n",(((U32)vwv[2]) << 16) | vwv[1]);
+			FPrintf(dump_smb_file,"                %s\n",convert_utime_to_string((((U32)vwv[2]) << 16) | vwv[1]));
 			FPrintf(dump_smb_file,"buffer format = %ld\n",filename[0]);
 			FPrintf(dump_smb_file,"file pathname = '%s'\n",filename+1);
 		}
@@ -1528,8 +1528,8 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
 			FPrintf(dump_smb_file,"file handle = 0x%04lx\n",vwv[0]);
-			FPrintf(dump_smb_file,"last time modified = 0x%08lx\n",(((unsigned long)vwv[2]) << 16) | vwv[1]);
-			FPrintf(dump_smb_file,"                     %s\n",convert_utime_to_string((((unsigned long)vwv[2]) << 16) | vwv[1]));
+			FPrintf(dump_smb_file,"last time modified = 0x%08lx\n",(((U32)vwv[2]) << 16) | vwv[1]);
+			FPrintf(dump_smb_file,"                     %s\n",convert_utime_to_string((((U32)vwv[2]) << 16) | vwv[1]));
 		}
 	}
 	else if (command == SMB_COM_DELETE)
@@ -1537,7 +1537,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
 			char filename[256];
-			int search_attributes;
+			S32 search_attributes;
 			
 			if(num_data_bytes > 255)
 				num_data_bytes = 255;
@@ -1571,10 +1571,10 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	{
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			int search_attributes;
-			const char * old_file_name;
-			const char * new_file_name;
-			int len;
+			S32 search_attributes;
+			CONST_STR old_file_name;
+			CONST_STR new_file_name;
+			S32 len;
 			
 			search_attributes = vwv[0];
 			FPrintf(dump_smb_file,"search attributes = 0x%04lx\n",search_attributes);
@@ -1594,7 +1594,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			if(search_attributes & 0x2000)
 				FPrintf(dump_smb_file,"                   SMB_SEARCH_ATTRIBUTE_ARCHIVE\n");
 
-			old_file_name = data;
+			old_file_name = (CONST_STR)data;
 			len = strlen(old_file_name);
 
 			new_file_name = &old_file_name[len+1];
@@ -1623,7 +1623,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		}
 		else
 		{
-			int file_attributes;
+			S32 file_attributes;
 
 			if(num_parameter_words <= 0)
 				return;
@@ -1652,9 +1652,9 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			if(file_attributes & 0x0020)
 				FPrintf(dump_smb_file,"                  SMB_FILE_ATTRIBUTE_ARCHIVE\n");
 
-			FPrintf(dump_smb_file,"last write time = 0x%08lx\n",(((unsigned long)vwv[2]) << 16) | vwv[1]);
-			FPrintf(dump_smb_file,"                  %s\n",convert_utime_to_string((((unsigned long)vwv[2]) << 16) | vwv[1]));
-			FPrintf(dump_smb_file,"file size = %lu\n",(((unsigned long)vwv[4]) << 16) | vwv[3]);
+			FPrintf(dump_smb_file,"last write time = 0x%08lx\n",(((U32)vwv[2]) << 16) | vwv[1]);
+			FPrintf(dump_smb_file,"                  %s\n",convert_utime_to_string((((U32)vwv[2]) << 16) | vwv[1]));
+			FPrintf(dump_smb_file,"file size = %lu\n",(((U32)vwv[4]) << 16) | vwv[3]);
 		}
 	}
 	else if (command == SMB_COM_SET_INFORMATION)
@@ -1662,7 +1662,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
 			char filename[256];
-			int file_attributes;
+			S32 file_attributes;
 			
 			if(num_data_bytes > 255)
 				num_data_bytes = 255;
@@ -1694,8 +1694,8 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			if(file_attributes & 0x0020)
 				FPrintf(dump_smb_file,"                  SMB_FILE_ATTRIBUTE_ARCHIVE\n");
 
-			FPrintf(dump_smb_file,"creation time = 0x%08lx\n",(((unsigned long)vwv[2]) << 16) | vwv[1]);
-			FPrintf(dump_smb_file,"                %s\n",convert_utime_to_string((((unsigned long)vwv[2]) << 16) | vwv[1]));
+			FPrintf(dump_smb_file,"creation time = 0x%08lx\n",(((U32)vwv[2]) << 16) | vwv[1]);
+			FPrintf(dump_smb_file,"                %s\n",convert_utime_to_string((((U32)vwv[2]) << 16) | vwv[1]));
 			FPrintf(dump_smb_file,"file pathname = '%s'\n",filename+1);
 		}
 	}
@@ -1703,16 +1703,16 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	{
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			FPrintf(dump_smb_file,"file handle = 0x%04lx\n",(signed short)vwv[0]);
+			FPrintf(dump_smb_file,"file handle = 0x%04lx\n",(S16)vwv[0]);
 			FPrintf(dump_smb_file,"count of bytes to read = %ld\n",vwv[1]);
-			FPrintf(dump_smb_file,"read offset in bytes = %lu\n",(((unsigned long)vwv[3]) << 16) | vwv[2]);
+			FPrintf(dump_smb_file,"read offset in bytes = %lu\n",(((U32)vwv[3]) << 16) | vwv[2]);
 			FPrintf(dump_smb_file,"estimate of remaining bytes to be read = %ld\n",vwv[4]);
 		}
 		else
 		{
-			unsigned char buffer_format;
-			unsigned short count_of_bytes_read;
-			int offset = 0;
+			U8 buffer_format;
+			U16 count_of_bytes_read;
+			S32 offset = 0;
 
 			if(num_parameter_words <= 0)
 				return;
@@ -1739,13 +1739,13 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	{
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			unsigned char buffer_format;
-			unsigned short data_length;
-			int offset = 0;
+			U8 buffer_format;
+			U16 data_length;
+			S32 offset = 0;
 
 			FPrintf(dump_smb_file,"file handle = 0x%04lx\n",vwv[0]);
 			FPrintf(dump_smb_file,"count of bytes to write = %ld\n",vwv[1]);
-			FPrintf(dump_smb_file,"write offset in bytes = %lu\n",(((unsigned long)vwv[3]) << 16) | vwv[2]);
+			FPrintf(dump_smb_file,"write offset in bytes = %lu\n",(((U32)vwv[3]) << 16) | vwv[2]);
 			FPrintf(dump_smb_file,"estimate of remaining bytes to be written = %ld\n",vwv[4]);
 
 			buffer_format = next_data_byte(data,&offset);
@@ -1775,7 +1775,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	{
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			int mode;
+			S32 mode;
 
 			FPrintf(dump_smb_file,"file handle = 0x%04lx\n",vwv[0]);
 
@@ -1800,41 +1800,41 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 					break;
 			}
 
-			FPrintf(dump_smb_file,"offset = %ld\n",(long)((((unsigned long)vwv[3]) << 16) | vwv[2]));
+			FPrintf(dump_smb_file,"offset = %ld\n",(S32)((((U32)vwv[3]) << 16) | vwv[2]));
 		}
 		else
 		{
 			if(num_parameter_words <= 0)
 				return;
 
-			FPrintf(dump_smb_file,"absolute position = %lu\n",(((unsigned long)vwv[1]) << 16) | vwv[0]);
+			FPrintf(dump_smb_file,"absolute position = %lu\n",(((U32)vwv[1]) << 16) | vwv[0]);
 		}
 	}
 	else if (command == SMB_COM_READ_RAW)
 	{
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			FPrintf(dump_smb_file,"file handle = 0x%04lx\n",(signed short)vwv[0]);
-			FPrintf(dump_smb_file,"offset = %lu\n",(((unsigned long)vwv[2]) << 16) | vwv[1]);
+			FPrintf(dump_smb_file,"file handle = 0x%04lx\n",(S16)vwv[0]);
+			FPrintf(dump_smb_file,"offset = %lu\n",(((U32)vwv[2]) << 16) | vwv[1]);
 			FPrintf(dump_smb_file,"maximum count of bytes to return = %ld\n",vwv[3]);
 			FPrintf(dump_smb_file,"minimum count of byte to return = %ld\n",vwv[4]);
-			FPrintf(dump_smb_file,"timeout = %lu\n",(((unsigned long)vwv[6]) << 16) | vwv[5]);
+			FPrintf(dump_smb_file,"timeout = %lu\n",(((U32)vwv[6]) << 16) | vwv[5]);
 
 			if(num_parameter_words == 0x0A)
-				FPrintf(dump_smb_file,"offset high = %lu\n",(((unsigned long)vwv[9]) << 16) | vwv[8]);
+				FPrintf(dump_smb_file,"offset high = %lu\n",(((U32)vwv[9]) << 16) | vwv[8]);
 		}
 	}
 	else if (command == SMB_COM_WRITE_RAW)
 	{
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			unsigned short data_length;
-			unsigned short data_offset;
+			U16 data_length;
+			U16 data_offset;
 
 			FPrintf(dump_smb_file,"file handle = 0x%04lx\n",vwv[0]);
 			FPrintf(dump_smb_file,"count of bytes = %lu\n",vwv[1]);
-			FPrintf(dump_smb_file,"offset = %lu\n",(((unsigned long)vwv[4]) << 16) | vwv[3]);
-			FPrintf(dump_smb_file,"timeout = %lu\n",(((unsigned long)vwv[6]) << 16) | vwv[5]);
+			FPrintf(dump_smb_file,"offset = %lu\n",(((U32)vwv[4]) << 16) | vwv[3]);
+			FPrintf(dump_smb_file,"timeout = %lu\n",(((U32)vwv[6]) << 16) | vwv[5]);
 			FPrintf(dump_smb_file,"write mode = %ld\n",vwv[7]);
 
 			if(vwv[7] & 0x0001)
@@ -1856,7 +1856,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			FPrintf(dump_smb_file,"data offset = %lu\n",data_offset);
 
 			if(num_parameter_words == 0x0E)
-				FPrintf(dump_smb_file,"offset high = %lu\n",(((unsigned long)vwv[11]) << 16) | vwv[10]);
+				FPrintf(dump_smb_file,"offset high = %lu\n",(((U32)vwv[11]) << 16) | vwv[10]);
 
 			if(data_length > 0)
 			{
@@ -1907,7 +1907,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	{
 		if(smb_packet_source == smb_packet_to_consumer && num_parameter_words > 0x11)
 		{
-			int file_attributes;
+			S32 file_attributes;
 
 			FPrintf(dump_smb_file,"fid = %ld\n",vwv[0]);
 			FPrintf(dump_smb_file,"creation date = 0x%04lx\n",vwv[1]);
@@ -1919,8 +1919,8 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			FPrintf(dump_smb_file,"last write date = 0x%04lx\n",vwv[5]);
 			FPrintf(dump_smb_file,"last write time = 0x%04lx\n",vwv[6]);
 			FPrintf(dump_smb_file,"last write = %s\n",convert_smb_date_time_to_string(vwv[5],vwv[6]));
-			FPrintf(dump_smb_file,"file data size = %lu\n",(((unsigned long)vwv[8]) << 16) | vwv[7]);
-			FPrintf(dump_smb_file,"file allocation size = %lu\n",(((unsigned long)vwv[10]) << 16) | vwv[9]);
+			FPrintf(dump_smb_file,"file data size = %lu\n",(((U32)vwv[8]) << 16) | vwv[7]);
+			FPrintf(dump_smb_file,"file allocation size = %lu\n",(((U32)vwv[10]) << 16) | vwv[9]);
 
 			file_attributes = vwv[11];
 			FPrintf(dump_smb_file,"file attributes = 0x%04lx\n",file_attributes);
@@ -1951,11 +1951,11 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	{
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			int type_of_lock;
-			int number_of_requested_unlocks;
-			int number_of_requested_locks;
-			int offset;
-			int i;
+			S32 type_of_lock;
+			S32 number_of_requested_unlocks;
+			S32 number_of_requested_locks;
+			S32 offset;
+			S32 i;
 
 			FPrintf(dump_smb_file,"fid = %ld\n",vwv[0]);
 
@@ -1981,7 +1981,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 
 			FPrintf(dump_smb_file,"new oplock level = 0x%02lx\n",(vwv[1] >> 8) & 0xff);
 
-			FPrintf(dump_smb_file,"timeout = %lu\n",(((unsigned long)vwv[3]) << 16) | vwv[2]);
+			FPrintf(dump_smb_file,"timeout = %lu\n",(((U32)vwv[3]) << 16) | vwv[2]);
 
 			number_of_requested_unlocks = vwv[4];
 
@@ -2008,18 +2008,18 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	}
 	else if (command == SMB_COM_TRANSACTION2)
 	{
-		const unsigned short * setup_words;
-		const char * subcommand_name;
+		const U16 * setup_words;
+		CONST_STR subcommand_name;
 
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			int transaction_parameter_count;
-			int transaction_parameter_offset;
-			int transaction_data_count;
-			int transaction_data_offset;
-			int flags;
-			int setup_count;
-			int i;
+			S32 transaction_parameter_count;
+			S32 transaction_parameter_offset;
+			S32 transaction_data_count;
+			S32 transaction_data_offset;
+			S32 flags;
+			S32 setup_count;
+			S32 i;
 
 			FPrintf(dump_smb_file,"total parameter count = %ld\n",vwv[0]);
 			FPrintf(dump_smb_file,"total data count = %ld\n",vwv[1]);
@@ -2036,7 +2036,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			if(flags & 0x0002)
 				FPrintf(dump_smb_file,"        NO_RESPONSE\n");
 
-			FPrintf(dump_smb_file,"timeout = %lu\n",(((unsigned long)vwv[7]) << 16) | vwv[6]);
+			FPrintf(dump_smb_file,"timeout = %lu\n",(((U32)vwv[7]) << 16) | vwv[6]);
 
 			transaction_parameter_count = vwv[9];
 			FPrintf(dump_smb_file,"parameter count = %ld\n",transaction_parameter_count);
@@ -2075,7 +2075,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 
 			if(dump_smb_level > 1 && transaction_parameter_count > 0 && transaction_parameter_offset + transaction_parameter_count <= header->raw_packet_size)
 			{
-				const unsigned char * transaction_parameter_contents = (unsigned char *)&header->raw_packet[transaction_parameter_offset];
+				const U8 * transaction_parameter_contents = &header->raw_packet[transaction_parameter_offset];
 				struct line_buffer lb;
 
 				FPrintf(dump_smb_file,"transaction parameters =\n");
@@ -2085,7 +2085,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 
 			if(dump_smb_level > 1 && transaction_data_count > 0 && transaction_data_offset + transaction_data_count <= header->raw_packet_size)
 			{
-				const unsigned char * transaction_data_contents = (unsigned char *)&header->raw_packet[transaction_data_offset];
+				const U8 * transaction_data_contents = &header->raw_packet[transaction_data_offset];
 				struct line_buffer lb;
 
 				FPrintf(dump_smb_file,"transaction data =\n");
@@ -2094,17 +2094,17 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			}
 
 			print_smb_transaction2_subcommand(last_smb_com_transaction_subcommand,smb_packet_source,
-				transaction_parameter_count,(unsigned char *)&header->raw_packet[transaction_parameter_offset],
-				transaction_data_count,(unsigned char *)&header->raw_packet[transaction_data_offset]);
+				&header->raw_packet[transaction_parameter_offset],
+				transaction_data_count,&header->raw_packet[transaction_data_offset]);
 		}
 		else if (num_parameter_words > 0 || num_data_bytes > 0)
 		{
-			int transaction_parameter_count;
-			int transaction_parameter_offset;
-			int transaction_data_count;
-			int transaction_data_offset;
-			int setup_count;
-			int i;
+			S32 transaction_parameter_count;
+			S32 transaction_parameter_offset;
+			S32 transaction_data_count;
+			S32 transaction_data_offset;
+			S32 setup_count;
+			S32 i;
 
 			FPrintf(dump_smb_file,"total parameter count = %ld\n",vwv[0]);
 			FPrintf(dump_smb_file,"total data count = %ld\n",vwv[1]);
@@ -2142,7 +2142,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 
 			if(dump_smb_level > 1 && transaction_parameter_count > 0 && transaction_parameter_offset + transaction_parameter_count <= header->raw_packet_size)
 			{
-				const unsigned char * transaction_parameter_contents = (unsigned char *)&header->raw_packet[transaction_parameter_offset];
+				const U8 * transaction_parameter_contents = &header->raw_packet[transaction_parameter_offset];
 				struct line_buffer lb;
 
 				FPrintf(dump_smb_file,"transaction parameters =\n");
@@ -2152,7 +2152,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 
 			if(dump_smb_level > 1 && transaction_data_count > 0 && transaction_data_offset + transaction_data_count <= header->raw_packet_size)
 			{
-				const unsigned char * transaction_data_contents = (unsigned char *)&header->raw_packet[transaction_data_offset];
+				const U8 * transaction_data_contents = &header->raw_packet[transaction_data_offset];
 				struct line_buffer lb;
 
 				FPrintf(dump_smb_file,"transaction data =\n");
@@ -2161,20 +2161,20 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			}
 
 			print_smb_transaction2_subcommand(last_smb_com_transaction_subcommand,smb_packet_source,
-				transaction_parameter_count,(unsigned char *)&header->raw_packet[transaction_parameter_offset],
-				transaction_data_count,(unsigned char *)&header->raw_packet[transaction_data_offset]);
+				&header->raw_packet[transaction_parameter_offset],
+				transaction_data_count,&header->raw_packet[transaction_data_offset]);
 		}
 	}
 	else if (command == SMB_COM_TREE_CONNECT)
 	{
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			const char * path;
-			const char * password;
-			const char * service;
-			int len;
+			CONST_STR path;
+			CONST_STR password;
+			CONST_STR service;
+			S32 len;
 
-			path = (char *)data;
+			path = (STR)data;
 			len = strlen(path);
 
 			password = &path[len+1];
@@ -2203,9 +2203,9 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
 			char args[1024];
-			const char * dialect;
-			int dialect_index;
-			int len;
+			CONST_STR dialect;
+			S32 dialect_index;
+			S32 len;
 			
 			if(num_data_bytes > 1023)
 				num_data_bytes = 1023;
@@ -2232,14 +2232,14 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			 */
 			if(num_parameter_words == 0x11)
 			{
-				int offset = 0;
-				int challenge_length;
-				int security_mode;
-				unsigned long capabilities;
+				S32 offset = 0;
+				S32 challenge_length;
+				S32 security_mode;
+				U32 capabilities;
 				struct line_buffer lb;
-				int unicode_char;
-				int output_offset;
-				unsigned long system_time[2];
+				S32 unicode_char;
+				S32 output_offset;
+				U32 system_time[2];
 
 				FPrintf(dump_smb_file,"dialect index = %ld\n",next_data_word(parameters,&offset));
 
@@ -2334,7 +2334,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 
 				FPrintf(dump_smb_file,"system time = 0x%08lx%08lx\n",system_time[0],system_time[1]);
 				FPrintf(dump_smb_file,"              %s\n",convert_filetime_to_string(system_time));
-				FPrintf(dump_smb_file,"server time zone = %ld\n",(signed short)next_data_word(parameters,&offset));	/* ZZZ this is a signed 16-bit integer */
+				FPrintf(dump_smb_file,"server time zone = %ld\n",(S16)next_data_word(parameters,&offset));	/* ZZZ this is a signed 16-bit integer */
 
 				challenge_length = next_data_byte(parameters,&offset);
 				FPrintf(dump_smb_file,"challenge length = %ld\n",challenge_length);
@@ -2392,14 +2392,14 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	else if (command == SMB_COM_SESSION_SETUP_ANDX)
 	{
 		char args[1024];
-		char * args_end;
-		int len;
-		const char * oem_password = "";
-		const char * unicode_password = "";
-		const char * account_name = "";
-		const char * primary_domain = "";
-		const char * native_os = "";
-		const char * native_lan_man = "";
+		STR args_end;
+		S32 len;
+		CONST_STR oem_password = "";
+		CONST_STR unicode_password = "";
+		CONST_STR account_name = "";
+		CONST_STR primary_domain = "";
+		CONST_STR native_os = "";
+		CONST_STR native_lan_man = "";
 		
 		if(num_data_bytes > 1023)
 			num_data_bytes = 1023;
@@ -2411,14 +2411,14 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			int oem_password_length;
-			int unicode_password_length;
-			unsigned long capabilities;
+			S32 oem_password_length;
+			S32 unicode_password_length;
+			U32 capabilities;
 
 			FPrintf(dump_smb_file,"consumer's maximum buffer size = %ld\n",vwv[0]);
 			FPrintf(dump_smb_file,"actual maximum multiplexed pending requests = %ld\n",vwv[1]);
 			FPrintf(dump_smb_file,"vc number = %ld\n",vwv[2]);
-			FPrintf(dump_smb_file,"session key = 0x%08lx\n",(((unsigned long)vwv[4]) << 16) | vwv[3]);
+			FPrintf(dump_smb_file,"session key = 0x%08lx\n",(((U32)vwv[4]) << 16) | vwv[3]);
 
 			oem_password_length = vwv[5];
 			FPrintf(dump_smb_file,"oem password length = %ld\n",oem_password_length);
@@ -2426,7 +2426,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			unicode_password_length = vwv[6];
 			FPrintf(dump_smb_file,"unicode password length = %ld\n",unicode_password_length);
 
-			capabilities = (((unsigned long)vwv[10]) << 16) | vwv[9];
+			capabilities = (((U32)vwv[10]) << 16) | vwv[9];
 
 			FPrintf(dump_smb_file,"capabilities = 0x%08lx\n",capabilities);
 			
@@ -2531,7 +2531,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		}
 		else
 		{
-			int request_mode;
+			S32 request_mode;
 
 			if(num_parameter_words <= 0)
 				return;
@@ -2580,12 +2580,12 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			const char * path;
-			const char * password;
-			const char * dev_name;
-			int len;
-			int flags;
-			int password_length;
+			CONST_STR path;
+			CONST_STR password;
+			CONST_STR dev_name;
+			S32 len;
+			S32 flags;
+			S32 password_length;
 
 			flags = vwv[0];
 			FPrintf(dump_smb_file,"flags = 0x%04lx\n",flags);
@@ -2609,7 +2609,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 
 			/* ZZZ could be a Unicode string. */
 			path = &password[len];
-			len = (int)strlen(path)+1;
+			len = (S32)strlen(path)+1;
 
 			dev_name = &path[len];
 			
@@ -2619,9 +2619,9 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		}
 		else
 		{
-			int len;
-			const char * service;
-			const char * native_file_system;
+			S32 len;
+			CONST_STR service;
+			CONST_STR native_file_system;
 
 			if(num_data_bytes <= 0)
 				return;
@@ -2650,12 +2650,12 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 	{
 		if(smb_packet_source == smb_packet_from_consumer)
 		{
-			int search_attributes;
-			const char * file_name;
-			const unsigned char * resume_key_data;
-			int resume_key_length;
-			int len;
-			int offset;
+			S32 search_attributes;
+			CONST_STR file_name;
+			const U8 * resume_key_data;
+			S32 resume_key_length;
+			S32 len;
+			S32 offset;
 
 			FPrintf(dump_smb_file,"max count = %ld\n",vwv[0]);
 
@@ -2677,13 +2677,13 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 			if(search_attributes & 0x2000)
 				FPrintf(dump_smb_file,"                   SMB_SEARCH_ATTRIBUTE_ARCHIVE\n");
 
-			file_name = (char *)data;
+			file_name = (STR)data;
 			len = strlen(file_name);
 
 			FPrintf(dump_smb_file,"buffer format = %ld\n",file_name[0]);
 			FPrintf(dump_smb_file,"file name = '%s'\n",file_name+1);
 
-			resume_key_data = (unsigned char *)&file_name[len+1];
+			resume_key_data = (U8 *)&file_name[len+1];
 			offset = 0;
 
 			resume_key_length = next_data_word(resume_key_data,&offset);
@@ -2692,9 +2692,9 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 
 			if(resume_key_length == 21)
 			{
-				unsigned char reserved;
-				const unsigned char * server_state;
-				const unsigned char * client_state;
+				U8 reserved;
+				const U8 * server_state;
+				const U8 * client_state;
 
 				reserved = next_data_byte(resume_key_data,&offset);
 				server_state = next_data_bytes(resume_key_data,16,&offset);
@@ -2719,19 +2719,19 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 		}
 		else
 		{
-			unsigned char reserved;
-			const unsigned char * server_state;
-			const unsigned char * client_state;
+			U8 reserved;
+			const U8 * server_state;
+			const U8 * client_state;
 
-			unsigned short last_write_date;
-			unsigned short last_write_time;
-			int count;
-			int offset;
-			int buffer_format;
-			int data_length;
-			int i,j;
-			int file_attributes;
-			const char * file_name;
+			U16 last_write_date;
+			U16 last_write_time;
+			S32 count;
+			S32 offset;
+			S32 buffer_format;
+			S32 data_length;
+			S32 i,j;
+			S32 file_attributes;
+			CONST_STR file_name;
 
 			if(num_parameter_words <= 0)
 				return;
@@ -2807,7 +2807,7 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 				FPrintf(dump_smb_file,"\tlast write = %s\n",convert_smb_date_time_to_string(last_write_date,last_write_time));
 				FPrintf(dump_smb_file,"\tfile size = %lu\n",next_data_dword(data,&offset));
 
-				file_name = (const char *)next_data_bytes(data,13,&offset);
+				file_name = (CONST_STR)next_data_bytes(data,13,&offset);
 
 				FPrintf(dump_smb_file,"\tfile name = '%s'\n",file_name);
 			}
@@ -2818,16 +2818,16 @@ print_smb_contents(const struct smb_header * header,int command,enum smb_packet_
 /*****************************************************************************/
 
 static void
-print_smb_parameters(int num_parameter_words,const unsigned char *parameters)
+print_smb_parameters(S32 num_parameter_words,const U8 *parameters)
 {
 	if(num_parameter_words > 0)
 	{
-		int word_value;
-		int i,j;
+		S32 word_value;
+		S32 i,j;
 
 		for(i = j = 0 ; i < num_parameter_words ; i++, j++)
 		{
-			word_value = parameters[j] + (((int)parameters[j+1]) << 8);
+			word_value = parameters[j] + (((S32)parameters[j+1]) << 8);
 
 			FPrintf(dump_smb_file,"                  %04lx: %04lx (bytes: %02lx%02lx)\n",i,word_value,parameters[j],parameters[j+1]);
 		}
@@ -2837,8 +2837,8 @@ print_smb_parameters(int num_parameter_words,const unsigned char *parameters)
 /*****************************************************************************/
 
 static void
-print_smb_header(const struct smb_header * header,int header_length,const unsigned char *packet,
-	int packet_size,enum smb_packet_source_t smb_packet_source,int max_buffer_size)
+print_smb_header(const struct smb_header * header,S32 header_length,const U8 *packet,
+	S32 packet_size,enum smb_packet_source_t smb_packet_source,S32 max_buffer_size)
 {
 	enum errdos_t
 	{
@@ -3436,8 +3436,8 @@ print_smb_header(const struct smb_header * header,int header_length,const unsign
 
 	struct error_label_entry
 	{
-		int code;
-		const char * label;
+		S32 code;
+		CONST_STR label;
 	};
 
 	static const struct error_label_entry dos_errors[] =
@@ -4042,7 +4042,7 @@ print_smb_header(const struct smb_header * header,int header_length,const unsign
 		{ -1, NULL }
 	};
 
-	const char * command_name;
+	CONST_STR command_name;
 	struct line_buffer lb;
 
 	if(smb_packet_source == smb_packet_from_consumer)
@@ -4052,9 +4052,9 @@ print_smb_header(const struct smb_header * header,int header_length,const unsign
 
 	if(header->flags2 & SMB_FLAGS2_32BIT_STATUS)
 	{
-		int severity,facility,error_code;
-		const char * error_code_name = "?";
-		int i;
+		S32 severity,facility,error_code;
+		CONST_STR error_code_name = "?";
+		S32 i;
 
 		severity = (header->status >> 30) & 1;
 		facility = (header->status >> 16) & 0x0fff;
@@ -4074,11 +4074,11 @@ print_smb_header(const struct smb_header * header,int header_length,const unsign
 	}
 	else
 	{
-		const char * error_class_name;
-		int error_class_value;
-		const char * error_code_name = "?";
-		int error_code_value;
-		int i;
+		CONST_STR error_class_name;
+		S32 error_class_value;
+		CONST_STR error_code_name = "?";
+		S32 error_code_value;
+		S32 i;
 
 		error_class_value = header->status & 0xff;
 		error_code_value = (header->status >> 16) & 0xffff;
@@ -4251,9 +4251,9 @@ print_smb_header(const struct smb_header * header,int header_length,const unsign
 
 	if(is_smb_andx_command(header->command))
 	{
-		const unsigned char * andx_header = (const unsigned char *)header->parameters;
-		int offset = (((int)andx_header[3]) << 8) + andx_header[2];
-		int num_parameter_words,num_data_bytes;
+		const U8 * andx_header = (const U8 *)header->parameters;
+		S32 offset = (((S32)andx_header[3]) << 8) + andx_header[2];
+		S32 num_parameter_words,num_data_bytes;
 
 		command_name = get_smb_command_name(header->command);
 
@@ -4289,14 +4289,14 @@ print_smb_header(const struct smb_header * header,int header_length,const unsign
 			else
 				FPrintf(dump_smb_file,"command = 0x%02lx (ANDX)\n",header->command);
 
-			FPrintf(dump_smb_file,"andx_offset = 0x%02lx\n",(((int)andx_header[3]) << 8) + andx_header[2]);
+			FPrintf(dump_smb_file,"andx_offset = 0x%02lx\n",(((S32)andx_header[3]) << 8) + andx_header[2]);
 
 			FPrintf(dump_smb_file,"parameter words = %ld\n",num_parameter_words);
 	
 			if(num_parameter_words > 0)
 				print_smb_parameters(num_parameter_words,&andx_header[4]);
 
-			num_data_bytes = andx_header[4 + num_parameter_words * 2] + (((int)andx_header[4 + num_parameter_words * 2 + 1]) << 8);
+			num_data_bytes = andx_header[4 + num_parameter_words * 2] + (((S32)andx_header[4 + num_parameter_words * 2 + 1]) << 8);
 
 			FPrintf(dump_smb_file,"data bytes = %ld\n",num_data_bytes);
 
@@ -4306,7 +4306,7 @@ print_smb_header(const struct smb_header * header,int header_length,const unsign
 			print_smb_contents(header, andx_header[0], smb_packet_source, num_parameter_words, &andx_header[4],
 				num_data_bytes, &andx_header[4 + num_parameter_words * 2 + 2]);
 
-			offset = (((int)andx_header[3]) << 8) + andx_header[2];
+			offset = (((S32)andx_header[3]) << 8) + andx_header[2];
 		}
 	}
 	else
@@ -4321,7 +4321,7 @@ print_smb_header(const struct smb_header * header,int header_length,const unsign
 		FPrintf(dump_smb_file,"parameter words = %ld\n",header->num_parameter_words);
 		
 		if(header->num_parameter_words > 0)
-			print_smb_parameters(header->num_parameter_words,(unsigned char *)header->parameters);
+			print_smb_parameters(header->num_parameter_words,header->parameters);
 
 		FPrintf(dump_smb_file,"data bytes = %ld\n",header->num_data_bytes);
 
@@ -4337,19 +4337,19 @@ print_smb_header(const struct smb_header * header,int header_length,const unsign
 /*****************************************************************************/
 
 void
-dump_netbios_header(const char *file_name,int line_number,const unsigned char *netbios_session_header,
-	const unsigned char *netbios_payload,int netbios_payload_size)
+dump_netbios_header(CONST_STR file_name,S32 line_number,const U8 *netbios_session_header,
+	const U8 *netbios_payload,S32 netbios_payload_size)
 {
 	if(dump_smb_enabled)
 	{
-		unsigned char session_type = netbios_session_header[0];
-		unsigned char session_flags = netbios_session_header[1] & 0xfe;
-		unsigned long session_length =
+		U8 session_type = netbios_session_header[0];
+		U8 session_flags = netbios_session_header[1] & 0xfe;
+		U32 session_length =
 			((netbios_session_header[1] & 1) ? 0x10000 : 0) |
-			(((unsigned long)netbios_session_header[2]) << 8) |
+			(((U32)netbios_session_header[2]) << 8) |
 			netbios_session_header[3];
 
-		const char * session_type_label;
+		CONST_STR session_type_label;
 
 		switch(session_type)
 		{
@@ -4397,7 +4397,7 @@ dump_netbios_header(const char *file_name,int line_number,const unsigned char *n
 
 		if (session_type == 0x83 && netbios_payload != NULL && netbios_payload_size > 0)
 		{
-			int error_code = *netbios_payload;
+			S32 error_code = *netbios_payload;
 
 			FPrintf(dump_smb_file,"error code = 0x%02lx\n",error_code);
 
@@ -4443,9 +4443,9 @@ dump_netbios_header(const char *file_name,int line_number,const unsigned char *n
 /*****************************************************************************/
 
 void
-dump_smb(const char *file_name,int line_number,int is_raw_data,
-	const void * packet,int length,enum smb_packet_source_t smb_packet_source,
-	int max_buffer_size)
+dump_smb(CONST_STR file_name,S32 line_number,S32 is_raw_data,
+	CONST_PTR packet,S32 length,enum smb_packet_source_t smb_packet_source,
+	S32 max_buffer_size)
 {
 	if(dump_smb_enabled)
 	{
@@ -4470,7 +4470,7 @@ dump_smb(const char *file_name,int line_number,int is_raw_data,
 			if(length > 4 && memcmp(packet,"\xffSMB",4) == SAME)
 			{
 				struct smb_header header;
-				int num_bytes_read;
+				S32 num_bytes_read;
 				
 				num_bytes_read = fill_header(packet,length,&header);
 				if(num_bytes_read <= length)
@@ -4491,7 +4491,7 @@ dump_smb(const char *file_name,int line_number,int is_raw_data,
 /*****************************************************************************/
 
 void
-control_smb_dump(int enable,int level,const char * file_name)
+control_smb_dump(S32 enable,S32 level,CONST_STR file_name)
 {
 	/* Close the output file if necessary. */
 	if(!enable && !dump_smb_stdout && dump_smb_file != (BPTR)NULL)
@@ -4524,7 +4524,7 @@ control_smb_dump(int enable,int level,const char * file_name)
 			else
 			{
 				/* File exists; seek to the end of it. */
-				Seek(dump_smb_file,0,OFFSET_END);
+				ChangeFilePosition(dump_smb_file, 0, OFFSET_END);
 			}
 
 			/* If a file was created or opened for appending

@@ -39,6 +39,7 @@
 
 /****************************************************************************/
 
+#include "smbfs_types.h"
 #include <dos/dos.h>
 
 #include <proto/exec.h>
@@ -60,7 +61,7 @@ extern struct Library * DOSBase;
 
 #define SysBase AbsExecBase
 
-extern void kprintf(const char *,...);
+extern void kprintf(CONST_STR,...);
 extern void __stdargs kputc(char c);
 
 #elif defined (__GNUC__) && defined(__amigaos4__)
@@ -73,7 +74,7 @@ extern struct DOSIFace *	IDOS;
 extern struct SocketIFace *	ISocket;
 
 #define kprintf DebugPrintF
-#define kputc(c) DebugPrintF("%lc",(ULONG)(UBYTE)(c))
+#define kputc(c) DebugPrintF("%lc",(U32)(U8)(c))
 
 #endif /* __GNUC__ */
 
@@ -90,11 +91,11 @@ extern struct SocketIFace *	ISocket;
 /****************************************************************************/
 
 static BPTR debug_file = (BPTR)NULL;
-static int indent_level = 0;
-int __debug_level = DEBUGLEVEL_CallTracing;
+static S32 indent_level = 0;
+S32 __debug_level = DEBUGLEVEL_CallTracing;
 
 static char program_name[40];
-static int program_name_len = 0;
+static size_t program_name_len = 0;
 
 /****************************************************************************/
 
@@ -107,7 +108,7 @@ _SETDEBUGFILE(BPTR file)
 /****************************************************************************/
 
 void
-_SETPROGRAMNAME(char *name)
+_SETPROGRAMNAME(CONST_STR name)
 {
 	if(name != NULL && name[0] != '\0')
 	{
@@ -126,10 +127,10 @@ _SETPROGRAMNAME(char *name)
 
 /****************************************************************************/
 
-int
-_SETDEBUGLEVEL(int level)
+S32
+_SETDEBUGLEVEL(S32 level)
 {
-	int old_level = __debug_level;
+	S32 old_level = __debug_level;
 
 	__debug_level = level;
 
@@ -138,7 +139,7 @@ _SETDEBUGLEVEL(int level)
 
 /****************************************************************************/
 
-int
+S32
 _GETDEBUGLEVEL(void)
 {
 	return(__debug_level);
@@ -146,10 +147,10 @@ _GETDEBUGLEVEL(void)
 
 /****************************************************************************/
 
-static int previous_debug_level = -1;
+static S32 previous_debug_level = -1;
 
 void
-_PUSHDEBUGLEVEL(int level)
+_PUSHDEBUGLEVEL(S32 level)
 {
 	previous_debug_level = _SETDEBUGLEVEL(level);
 }
@@ -180,7 +181,7 @@ _INDENT(void)
 
 	if(__debug_level >= DEBUGLEVEL_CallTracing)
 	{
-		int i;
+		S32 i;
 
 		if(debug_file == (BPTR)NULL)
 		{
@@ -199,15 +200,15 @@ _INDENT(void)
 
 void
 _SHOWVALUE(
-	unsigned long value,
-	int size,
-	const char *name,
-	const char *file,
-	int line)
+	U32 value,
+	S32 size,
+	CONST_STR name,
+	CONST_STR file,
+	S32 line)
 {
 	if(__debug_level >= DEBUGLEVEL_Reports)
 	{
-		char *fmt;
+		STR fmt;
 
 		switch(size)
 		{
@@ -268,14 +269,14 @@ _SHOWVALUE(
 
 void
 _SHOWPOINTER(
-	void *pointer,
-	const char *name,
-	const char *file,
-	int line)
+	PTR pointer,
+	CONST_STR name,
+	CONST_STR file,
+	S32 line)
 {
 	if(__debug_level >= DEBUGLEVEL_Reports)
 	{
-		char *fmt;
+		STR fmt;
 
 		_INDENT();
 
@@ -300,10 +301,10 @@ _SHOWPOINTER(
 
 void
 _SHOWSTRING(
-	const char *string,
-	const char *name,
-	const char *file,
-	int line)
+	CONST_STR string,
+	CONST_STR name,
+	CONST_STR file,
+	S32 line)
 {
 	if(__debug_level >= DEBUGLEVEL_Reports)
 	{
@@ -332,9 +333,9 @@ _SHOWSTRING(
 
 void
 _SHOWMSG(
-	const char *string,
-	const char *file,
-	int line)
+	CONST_STR string,
+	CONST_STR file,
+	S32 line)
 {
 	if(__debug_level >= DEBUGLEVEL_Reports)
 	{
@@ -356,8 +357,8 @@ _SHOWMSG(
 
 void
 _DPRINTF_HEADER(
-	const char *file,
-	int line)
+	CONST_STR file,
+	S32 line)
 {
 	if(__debug_level >= DEBUGLEVEL_Reports)
 	{
@@ -372,7 +373,7 @@ _DPRINTF_HEADER(
 
 #if defined(__SASC)
 
-static void __asm putch(register __d0 UBYTE c)
+static void __asm putch(register __d0 U8 c)
 {
 	if(c != '\0')
 		kputc(c);
@@ -380,15 +381,17 @@ static void __asm putch(register __d0 UBYTE c)
 
 #elif defined(__GNUC__) && defined(__amigaos4__)
 
-static void putch(UBYTE c, APTR unused)
+static void putch(U8 c, PTR unused)
 {
+	(void)unused;
+
 	if(c != '\0')
 		kputc(c);
 }
 
 #elif defined(__GNUC__)
 
-static void putch(UBYTE c __asm("d0"))
+static void putch(U8 c __asm("d0"))
 {
 	if(c != '\0')
 		kputc(c);
@@ -397,7 +400,7 @@ static void putch(UBYTE c __asm("d0"))
 #endif /* __SASC */
 
 void VARARGS68K
-_DPRINTF(const char *fmt,...)
+_DPRINTF(CONST_STR fmt,...)
 {
 	if(__debug_level >= DEBUGLEVEL_Reports)
 	{
@@ -408,9 +411,9 @@ _DPRINTF(const char *fmt,...)
 			va_startlinear(args,fmt);
 
 			if(debug_file == (BPTR)NULL)
-				RawDoFmt((char *)fmt,va_getlinearva(args, APTR),(VOID (*)())putch,NULL);
+				RawDoFmt((STR)fmt,va_getlinearva(args, PTR),(VOID (*)())putch,NULL);
 			else
-				VFPrintf(debug_file,fmt,va_getlinearva(args, APTR));
+				VFPrintf(debug_file,fmt,va_getlinearva(args, PTR));
 
 			va_end(args);
 		}
@@ -419,7 +422,7 @@ _DPRINTF(const char *fmt,...)
 			va_start(args,fmt);
 
 			if(debug_file == (BPTR)NULL)
-				RawDoFmt((char *)fmt,args,(VOID (*)())putch,NULL);
+				RawDoFmt((STR)fmt,args,(VOID (*)())putch,NULL);
 			else
 				VFPrintf(debug_file,fmt,args);
 
@@ -440,7 +443,7 @@ _DPRINTF(const char *fmt,...)
 }
 
 void VARARGS68K
-_DLOG(const char *fmt,...)
+_DLOG(CONST_STR fmt,...)
 {
 	if(__debug_level >= DEBUGLEVEL_Reports)
 	{
@@ -452,11 +455,11 @@ _DLOG(const char *fmt,...)
 
 			if(debug_file == (BPTR)NULL)
 			{
-				RawDoFmt((char *)fmt,va_getlinearva(args, APTR),(VOID (*)())putch,NULL);
+				RawDoFmt((STR)fmt,va_getlinearva(args, PTR),(VOID (*)())putch,NULL);
 			}
 			else
 			{
-				VFPrintf(debug_file,fmt,va_getlinearva(args, APTR));
+				VFPrintf(debug_file,fmt,va_getlinearva(args, PTR));
 				Flush(debug_file);
 			}
 
@@ -468,7 +471,7 @@ _DLOG(const char *fmt,...)
 
 			if(debug_file == (BPTR)NULL)
 			{
-				RawDoFmt((char *)fmt,args,(VOID (*)())putch,NULL);
+				RawDoFmt((STR)fmt,args,(VOID (*)())putch,NULL);
 			}
 			else
 			{
@@ -486,9 +489,9 @@ _DLOG(const char *fmt,...)
 
 void
 _ENTER(
-	const char *file,
-	int line,
-	const char *function)
+	CONST_STR file,
+	S32 line,
+	CONST_STR function)
 {
 	if(__debug_level >= DEBUGLEVEL_CallTracing)
 	{
@@ -510,9 +513,9 @@ _ENTER(
 
 void
 _LEAVE(
-	const char *file,
-	int line,
-	const char *function)
+	CONST_STR file,
+	S32 line,
+	CONST_STR function)
 {
 	indent_level--;
 
@@ -534,10 +537,10 @@ _LEAVE(
 
 void
 _RETURN(
-	const char *file,
-	int line,
-	const char *function,
-	unsigned long result)
+	CONST_STR file,
+	S32 line,
+	CONST_STR function,
+	U32 result)
 {
 	indent_level--;
 
@@ -561,11 +564,11 @@ _RETURN(
 
 void
 _ASSERT(
-	int x,
-	const char *xs,
-	const char *file,
-	int line,
-	const char *function)
+	S32 x,
+	CONST_STR xs,
+	CONST_STR file,
+	S32 line,
+	CONST_STR function)
 {
 	#ifdef CONFIRM
 	{
@@ -584,7 +587,7 @@ _ASSERT(
 
 				if(ScrollMode == FALSE)
 				{
-					ULONG Signals;
+					U32 Signals;
 
 					SetSignal(0,SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_D | SIGBREAKF_CTRL_E);
 

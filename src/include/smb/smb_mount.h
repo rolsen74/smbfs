@@ -21,11 +21,13 @@
 #ifndef _SMB_MOUNT_H
 #define _SMB_MOUNT_H
 
+#include "smbfs_types.h"
+
 #include <netinet/in.h>
 
 struct smb_mount_data
 {
-	int					fd;
+	S32					fd;
 
 	struct sockaddr_in	addr;
 
@@ -37,7 +39,7 @@ struct smb_mount_data
 	char				username[64];
 	char				password[64];
 
-	int					given_max_xmit;
+	S32					given_max_xmit;
 };
 
 #endif

@@ -9,12 +9,13 @@
 
 // --
 
+#include "smbfs_types.h"
 #include <stdio.h>
 #include <string.h>
 
 /* Source: ftp://ftp.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/CP850.TXT (2018-05-10) */
 
-const unsigned int cp850_to_unicode[256] =
+const U32 cp850_to_unicode[256] =
 {
    /*
     *    Name:     cp850_DOSLatin1 to Unicode table
@@ -293,15 +294,16 @@ const unsigned int cp850_to_unicode[256] =
 };
 
 int
-main(int argc,char ** argv)
+main(void)
 {
-	unsigned char unicode_to_cp850[256];
-	int i;
-	int c;
+	U8 unicode_to_cp850[256];
+	S32 i;
+	S32 c;
 
 	memset(unicode_to_cp850,0,sizeof(unicode_to_cp850));
 
-	printf("const unsigned char cp850_to_unicode[256] =\n{\n");
+	puts("#include \"cp850.h\"\n");
+	printf("const U8 cp850_to_unicode[256] =\n{\n");
 
 	for(i = 0 ; i < 256 ; i++)
 	{
@@ -326,7 +328,7 @@ main(int argc,char ** argv)
 
 	printf("};\n\n");
 
-	printf("const unsigned char unicode_to_cp850[256] =\n{\n");
+	printf("const U8 unicode_to_cp850[256] =\n{\n");
 
 	for(i = 0 ; i < 256 ; i++)
 	{

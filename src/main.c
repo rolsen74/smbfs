@@ -37,9 +37,9 @@
  * smbfs debuglevel=2 debugfile=ram:windows7.log user=guest volume=amiga //windows7-amiga/Users/Public
  * copy "amiga:Public/Documents/Amiga Files/Shared/dir/Windows-Export/LP2NRFP.h" ram:
  * smbfs.debug user=guest volume=sicherung //192.168.1.76/sicherung-smb
- * smbfs maxtransmit=16600 debuglevel=2 dumpsmb dumpsmblevel=2 domain=workgroup user=olsen password=... volume=olsen //felix/olsen
- * Fritz!Box: smbfs debuglevel=2 debugfile=ram:fritz.nas.log user=nas password=nas volume=fritz.nas //fritzbox-3272/fritz.nas
- * Samba 4.6.7: smbfs debuglevel=2 debugfile=ram:ubuntu-17.log volume=ubuntu-test //ubuntu-17-olaf/test
+ * smbfs maxtransmit=16600 debuglevel=2 dumpsmb dumpsmblevel=2 domain=workgroup user=olsen password=... volume=olsen
+ * //felix/olsen Fritz!Box: smbfs debuglevel=2 debugfile=ram:fritz.nas.log user=nas password=nas volume=fritz.nas
+ * //fritzbox-3272/fritz.nas Samba 4.6.7: smbfs debuglevel=2 debugfile=ram:ubuntu-17.log volume=ubuntu-test //ubuntu-17-olaf/test
  * Samba 4.7.6: smbfs debuglevel=2 debugfile=ram:ubuntu-18.log volume=ubuntu-test //ubuntu-18-olaf/test
  * Samba 4.7.6: smbfs debuglevel=2 debugfile=ram:ubuntu-18.log cachesize=30 volume=ubuntu-etc //ubuntu-18-olaf/etc
  * Samba 3.0.25: smbfs debuglevel=2 debugfile=ram:samba-3.0.25.log user=olsen password=... volume=olsen //192.168.1.118/olsen
@@ -62,6 +62,8 @@
 
 /****************************************************************************/
 
+#include <exec/exectags.h>
+
 #include <smb/smb_fs_sb.h>
 #include <smb/smb_fs.h>
 #include <smb/smbno.h>
@@ -70,7 +72,7 @@
 /****************************************************************************/
 
 #include "smbfs_rev.h"
-TEXT Version[] = VERSTAG;
+char Version[] = VERSTAG;
 
 /****************************************************************************/
 
@@ -78,7 +80,7 @@ TEXT Version[] = VERSTAG;
  * definition because it uses the so-called "small data model"
  * for accessing local program data.
  */
-#if defined(__SASC) && DEBUG == 0
+#if defined( __SASC ) && DEBUG == 0
 #define SAVE_DS __saveds
 #else
 #define SAVE_DS
@@ -86,41 +88,34 @@ TEXT Version[] = VERSTAG;
 
 /****************************************************************************/
 
-/* This macro lets us long-align structures on the stack */
-#define D_S(type, name) \
-	UBYTE a_##name[sizeof(type) + 3]; \
-	type * name = (type *)((ULONG)(a_##name + 3) & ~3UL)
-
-/****************************************************************************/
-
 /* Difference between January 1st 1970 and January 1st 1978 in seconds,
  * which is needed because the Amiga system time base uses 1978, and we
  * have to deal with Unix time information.
  */
-#define UNIX_TIME_OFFSET 252460800
+#define UNIX_TIME_OFFSET   252460800
 
 /* Maximum length of a file name, as supported by AmigaDOS. */
-#define MAX_FILENAME_LEN 255
+#define MAX_FILENAME_LEN   255
 
 /****************************************************************************/
 
 /* This is the root of the SMB directory path, sort of like the
  * equivalent to ":" as used with AmigaDOS.
  */
-#define SMB_ROOT_DIR_NAME	"\\"
+#define SMB_ROOT_DIR_NAME  "\\"
 
 /* Individual directory/file names are separated by the backslash for SMB
  * path names (actually, SMB uses the MS-DOS path separator). AmigaDOS
  * uses the slash.
  */
-#define SMB_PATH_SEPARATOR	'\\'
+#define SMB_PATH_SEPARATOR '\\'
 
 /****************************************************************************/
 
 /* This is for use with the ReadArgs() argument processing. */
-typedef STRPTR	KEY;		/* PARAMETER/K, /A, /F */
-typedef LONG *	NUMBER;		/* PARAMETER/N */
-typedef LONG	SWITCH;		/* PARAMETER/S */
+typedef STR	   KEY;	   /* PARAMETER/K, /A, /F */
+typedef LONG * NUMBER; /* PARAMETER/N */
+typedef LONG   SWITCH; /* PARAMETER/S */
 
 /****************************************************************************/
 
@@ -129,47 +124,47 @@ typedef LONG	SWITCH;		/* PARAMETER/S */
  */
 struct FileNode
 {
-	struct MinNode		fn_MinNode;
+	struct MinNode fn_MinNode;
 
-	#ifdef USE_SPLAY_TREE
+#ifdef USE_SPLAY_TREE
 
-	struct splay_node	fn_SplayNameNode;
-	struct splay_node	fn_SplayAddressNode;
+	struct splay_node fn_SplayNameNode;
+	struct splay_node fn_SplayAddressNode;
 
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 
-	ULONG				fn_Magic;		/* Magic number which helps to
-										 * identify this data structure
-										 * as being managed by smbfs.
-										 * We use this as a safety measure
-										 * in case smbfs receives a file
-										 * handle that it did not create.
-										 */
+	U32 fn_Magic; /* Magic number which helps to
+				   * identify this data structure
+				   * as being managed by smbfs.
+				   * We use this as a safety measure
+				   * in case smbfs receives a file
+				   * handle that it did not create.
+				   */
 
-	struct DosList *	fn_Volume;		/* Points back to the volume which
-										 * the file is associated with.
-										 */
+	struct DosList * fn_Volume; /* Points back to the volume which
+								 * the file is associated with.
+								 */
 
-	struct FileHandle *	fn_Handle;		/* The AmigaDOS file handle which
-										 * this data structure is associated
-										 * with.
-										 */
+	struct FileHandle * fn_Handle; /* The AmigaDOS file handle which
+									* this data structure is associated
+									* with.
+									*/
 
-	QUAD				fn_OffsetQuad;	/* Current file read/write position,
-										 * as an unsigned 64-bit integer.
-										 */
-	LONG				fn_Mode;		/* File access mode, e.g. MODE_NEWFILE,
-										 * MODE_OLDFILE, MODE_READWRITE.
-										 */
+	QUAD fn_OffsetQuad; /* Current file read/write position,
+						 * as an unsigned 64-bit integer.
+						 */
+	S32 fn_Mode;		/* File access mode, e.g. MODE_NEWFILE,
+						 * MODE_OLDFILE, MODE_READWRITE.
+						 */
 
-	smba_file_t *		fn_File;		/* The SMB file system interface to
-										 * the remote file.
-										 */
-	STRPTR				fn_FullName;	/* The name of the file at the time
-										 * it was opened. Note that this
-										 * includes the full path, using the
-										 * SMB path syntax.
-										 */
+	smba_file_t * fn_File; /* The SMB file system interface to
+							* the remote file.
+							*/
+	STR fn_FullName;	   /* The name of the file at the time
+							* it was opened. Note that this
+							* includes the full path, using the
+							* SMB path syntax.
+							*/
 };
 
 /****************************************************************************/
@@ -180,66 +175,66 @@ struct FileNode
  */
 struct LockNode
 {
-	struct MinNode			ln_MinNode;
+	struct MinNode ln_MinNode;
 
-	#ifdef USE_SPLAY_TREE
+#ifdef USE_SPLAY_TREE
 
-	struct splay_node		ln_SplayNameNode;
-	struct splay_node		ln_SplayAddressNode;
+	struct splay_node ln_SplayNameNode;
+	struct splay_node ln_SplayAddressNode;
 
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 
-	ULONG					ln_Magic;	/* Magic number which helps to
-										 * identify this data structure
-										 * as being managed by smbfs.
-										 * We use this as a safety measure
-										 * in case smbfs receives a file
-										 * lock that it did not create.
-										 */
+	U32 ln_Magic; /* Magic number which helps to
+				   * identify this data structure
+				   * as being managed by smbfs.
+				   * We use this as a safety measure
+				   * in case smbfs receives a file
+				   * lock that it did not create.
+				   */
 
-	struct FileLock			ln_FileLock;
-										/* The AmigaDOS file lock which this
-										 * data structure is associated with.
-										 */
+	struct FileLock ln_FileLock;
+	/* The AmigaDOS file lock which this
+	 * data structure is associated with.
+	 */
 
-	smba_file_t *			ln_File;	/* The SMB file system interface to
-										 * the remote file or directory.
-										 */
-	STRPTR					ln_FullName;
-										/* The name of the file or directory
-										 * at the time it was accessed. Note
-										 * that this includes the full path,
-										 * using the SMB path syntax.
-										 */
+	smba_file_t * ln_File; /* The SMB file system interface to
+							* the remote file or directory.
+							*/
+	STR ln_FullName;
+	/* The name of the file or directory
+	 * at the time it was accessed. Note
+	 * that this includes the full path,
+	 * using the SMB path syntax.
+	 */
 
-	const struct MsgPort *	ln_LastUser;
-										/* This identifies the last Process
-										 * which used this file lock. We need
-										 * this to handle deleting from a
-										 * directory and scanning that directory
-										 * at the same time more smoothly.
-										 */
+	const struct MsgPort * ln_LastUser;
+	/* This identifies the last Process
+	 * which used this file lock. We need
+	 * this to handle deleting from a
+	 * directory and scanning that directory
+	 * at the same time more smoothly.
+	 */
 
-	BOOL					ln_RestartExamine;
-										/* If this a file lock on a directory,
-										 * this flag states if directory
-										 * scanning in progress needs to
-										 * start over.
-										 */
+	BOOL ln_RestartExamine;
+	/* If this a file lock on a directory,
+	 * this flag states if directory
+	 * scanning in progress needs to
+	 * start over.
+	 */
 };
 
 /****************************************************************************/
 
 /* The minimum operating system version we require to work. */
-#define MINIMUM_OS_VERSION 37		/* Kickstart 2.04 or better */
-/*#define MINIMUM_OS_VERSION 39*/	/* Kickstart 3.0 or better */
+#define MINIMUM_OS_VERSION 37	  /* Kickstart 2.04 or better */
+/*#define MINIMUM_OS_VERSION 39*/ /* Kickstart 3.0 or better */
 
 /****************************************************************************/
 
 /* Careful: the memory pool routines in amiga.lib are available only to
  *          SAS/C and similar compilers (not necessarily to GCC).
  */
-#if defined(__GNUC__) && (MINIMUM_OS_VERSION < 39)
+#if defined( __GNUC__ ) && ( MINIMUM_OS_VERSION < 39 )
 
 #undef MINIMUM_OS_VERSION
 #define MINIMUM_OS_VERSION 39
@@ -252,39 +247,48 @@ struct LockNode
  * than those in ROM. The V37 build has to include these in the program itself
  * since Kickstart 2.04 lacks them.
  */
-#if (MINIMUM_OS_VERSION < 39)
+#if ( MINIMUM_OS_VERSION < 39 )
 
 /* These are in amiga.lib */
-APTR ASM AsmCreatePool(REG(d0,ULONG memFlags),REG(d1,ULONG puddleSize),REG(d2,ULONG threshSize),REG(a6,struct Library * SysBase));
-void ASM AsmDeletePool(REG(a0,APTR poolHeader),REG(a6,struct Library * SysBase));
-APTR ASM AsmAllocPooled(REG(a0,APTR poolHeader),REG(d0,ULONG memSize),REG(a6,struct Library * SysBase));
-void ASM AsmFreePooled(REG(a0,APTR poolHeader),REG(a1,APTR memory),REG(d0,ULONG memSize),REG(a6,struct Library * SysBase));
+PTR ASM	 AsmCreatePool ( REG ( d0, U32 memFlags ), REG ( d1, U32 puddleSize ), REG ( d2, U32 threshSize ),
+						 REG ( a6, struct Library * SysBase ) );
+void ASM AsmDeletePool ( REG ( a0, PTR poolHeader ), REG ( a6, struct Library * SysBase ) );
+PTR ASM	 AsmAllocPooled ( REG ( a0, PTR poolHeader ), REG ( d0, U32 memSize ), REG ( a6, struct Library * SysBase ) );
+void ASM AsmFreePooled ( REG ( a0, PTR poolHeader ), REG ( a1, PTR memory ), REG ( d0, U32 memSize ),
+						 REG ( a6, struct Library * SysBase ) );
 
-#define CreatePool(memFlags,puddleSize,threshSize) AsmCreatePool((memFlags),(puddleSize),(threshSize),SysBase)
-#define DeletePool(poolHeader) AsmDeletePool((poolHeader),SysBase)
-#define AllocPooled(poolHeader,memSize) AsmAllocPooled((poolHeader),(memSize),SysBase)
-#define FreePooled(poolHeader,memory,memSize) AsmFreePooled((poolHeader),(memory),(memSize),SysBase)
+#define CreatePool( memFlags, puddleSize, threshSize ) AsmCreatePool ( ( memFlags ), ( puddleSize ), ( threshSize ), SysBase )
+#define DeletePool( poolHeader )					   AsmDeletePool ( ( poolHeader ), SysBase )
+#define AllocPooled( poolHeader, memSize )			   AsmAllocPooled ( ( poolHeader ), ( memSize ), SysBase )
+#define FreePooled( poolHeader, memory, memSize )	   AsmFreePooled ( ( poolHeader ), ( memory ), ( memSize ), SysBase )
 
 #endif /* MINIMUM_OS_VERSION */
 
 /****************************************************************************/
 
 /* Forward declarations for local routines. */
-static LONG smbfs_main(void);
-#if !defined(__NEWLIB__)
-static ULONG get_stack_size(void);
-static void stack_usage_init(struct StackSwapStruct * stk);
-static ULONG stack_usage_exit(const struct StackSwapStruct * stk);
+static S32 smbfs_main ( void );
+#if ! defined( __NEWLIB__ )
+static U32	get_stack_size ( void );
+static void stack_usage_init ( struct StackSwapStruct * stk );
+static U32	stack_usage_exit ( const struct StackSwapStruct * stk );
 #endif
-static LONG CVSPrintf(const TEXT * format_string, APTR args);
-static int LocalVSNPrintf(STRPTR buffer, int limit, const TEXT * formatString, APTR args);
-static void cleanup(void);
-static BOOL setup(const TEXT * program_name, const TEXT * service, const TEXT * workgroup, STRPTR username, STRPTR opt_password, BOOL opt_change_username_case, BOOL opt_change_password_case, const TEXT * opt_clientname, const TEXT * opt_servername, int opt_cachesize, int opt_cache_tables, int opt_max_transmit, int opt_timeout, LONG *opt_time_zone_offset, LONG *opt_dst_offset, BOOL opt_raw_smb, BOOL opt_unicode, BOOL opt_prefer_core_protocol, BOOL opt_session_setup_delay_unicode, BOOL opt_write_behind, int opt_smb_request_write_threshold, int opt_smb_request_read_threshold, BOOL scatter_gather, BOOL tcp_no_delay, int socket_receive_buffer_size, int socket_send_buffer_size, const TEXT * device_name, const TEXT * volume_name, BOOL add_volume, const TEXT * translation_file);
-static void file_system_handler(BOOL raise_priority, const TEXT * volume_name, const TEXT * service_name);
+static S32	CVSPrintf ( CONST_STR format_string, PTR args );
+static S32	LocalVSNPrintf ( STR buffer, S32 limit, CONST_STR formatString, PTR args );
+static void cleanup ( void );
+static BOOL setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR username, STR opt_password,
+					BOOL opt_change_username_case, BOOL opt_change_password_case, CONST_STR opt_clientname,
+					CONST_STR opt_servername, S32 opt_cachesize, S32 opt_cache_tables, S32 opt_max_transmit, S32 opt_timeout,
+					LONG * opt_time_zone_offset, LONG * opt_dst_offset, BOOL opt_raw_smb, BOOL opt_unicode,
+					BOOL opt_prefer_core_protocol, BOOL opt_session_setup_delay_unicode, BOOL opt_write_behind,
+					S32 opt_smb_request_write_threshold, S32 opt_smb_request_read_threshold, BOOL scatter_gather,
+					BOOL tcp_no_delay, S32 socket_receive_buffer_size, S32 socket_send_buffer_size, CONST_STR device_name,
+					CONST_STR volume_name, BOOL add_volume, CONST_STR translation_file );
+static void file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR service_name );
 
 /****************************************************************************/
 
-#if defined(__NEWLIB__)
+#if defined( __NEWLIB__ )
 extern struct Library * UtilityBase;
 #else
 struct Library * SysBase;
@@ -299,18 +303,18 @@ struct Library * IconBase;
 
 /****************************************************************************/
 
-#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 
 /****************************************************************************/
 
-#if defined(__NEWLIB__)
+#if defined( __NEWLIB__ )
 extern struct UtilityIFace * IUtility;
 #else
-struct ExecIFace *		IExec;
-struct DOSIFace *		IDOS;
-struct UtilityIFace *	IUtility;
+struct ExecIFace *	  IExec;
+struct DOSIFace *	  IDOS;
+struct UtilityIFace * IUtility;
 #endif
-struct IntuitionIFace *	IIntuition;
+struct IntuitionIFace * IIntuition;
 struct SocketIFace *	ISocket;
 struct LocaleIFace *	ILocale;
 struct TimerIFace *		ITimer;
@@ -323,8 +327,8 @@ struct IconIFace *		IIcon;
 /****************************************************************************/
 
 struct timerequest * TimerRequest;
-struct MsgPort * TimerPort;
-BOOL TimerTicking;
+struct MsgPort *	 TimerPort;
+BOOL				 TimerTicking;
 
 /****************************************************************************/
 
@@ -333,77 +337,79 @@ struct Locale * Locale;
 /****************************************************************************/
 
 #ifndef errno
-int errno;
+S32 errno;
 #endif
 #ifndef h_errno
-int h_errno;
+S32 h_errno;
 #endif
 
 /****************************************************************************/
 
-int profile_nest_count;
+S32 profile_nest_count;
 
 /****************************************************************************/
 
-static struct DosList *		DeviceNode;
-static BOOL					DeviceNodeAdded;
-static struct DosList *		VolumeNode;
-static BOOL					VolumeNodeAdded;
-static struct MsgPort *		FileSystemPort;
+static struct DosList * DeviceNode;
+static BOOL				DeviceNodeAdded;
+static struct DosList * VolumeNode;
+static BOOL				VolumeNodeAdded;
+static struct MsgPort * FileSystemPort;
 
-static smba_server_t *		ServerData;
+static smba_server_t * ServerData;
 
-static const TEXT *			ErrorOutput;
+static CONST_STR ErrorOutput;
 
-static BOOL					Quit;
-static BOOL					Quiet;
-static BOOL					CaseSensitive;
-static BOOL					OmitHidden;
-static BOOL					DisableExAll;
+static BOOL Quit;
+static BOOL Quiet;
+static BOOL CaseSensitive;
+static BOOL OmitHidden;
+static BOOL DisableExAll;
 
-static LONG					DSTOffset;
-static LONG					TimeZoneOffset;
-static BOOL					OverrideLocaleTimeZone;
+static S32	DSTOffset;
+static S32	TimeZoneOffset;
+static BOOL OverrideLocaleTimeZone;
 
-static BOOL					WriteProtected;
-static ULONG				WriteProtectKey;
+static BOOL WriteProtected;
+static U32	WriteProtectKey;
 
-static BOOL					ReadOnly;
+static BOOL ReadOnly;
 
-static struct MinList		FileList;
-static struct MinList		LockList;
+static struct MinList FileList;
+static struct MinList LockList;
 
 #ifdef USE_SPLAY_TREE
 
-static struct splay_tree	FileAddressTree;
-static struct splay_tree	FileNameTree;
+static struct splay_tree FileAddressTree;
+static struct splay_tree FileNameTree;
 
-static struct splay_tree	LockAddressTree;
-static struct splay_tree	LockNameTree;
+static struct splay_tree LockAddressTree;
+static struct splay_tree LockNameTree;
 
 #endif /* USE_SPLAY_TREE */
 
-static APTR					MemoryPool;
-static ULONG				total_memory_allocated;
-static ULONG				max_memory_allocated;
+static PTR MemoryPool;
+#if DEBUG
+static U32 total_memory_allocated;
+static U32 max_memory_allocated;
+#endif
 
-static struct RDArgs *		Parameters;
-static struct DiskObject *	Icon;
+static struct RDArgs *	   Parameters;
+static struct DiskObject * Icon;
 
-static struct WBStartup *	WBStartup;
+static struct WBStartup * WBStartup;
 
-static struct MinList		ErrorList;
+static struct MinList ErrorList;
 
-static STRPTR				NewProgramName;
+static STR NewProgramName;
 
-static BOOL					TranslateNames;
+static BOOL TranslateNames;
 
-static TEXT					map_amiga_to_smb_name[256];
-static TEXT					map_smb_to_amiga_name[256];
+static char map_amiga_to_smb_name[256];
+static char map_smb_to_amiga_name[256];
 
-static LONG					MaxNameLen;
+static LONG MaxNameLen;
 
-static BOOL					file_system_disabled;
+static BOOL file_system_disabled;
 
 /****************************************************************************/
 
@@ -411,11 +417,11 @@ static BOOL					file_system_disabled;
  * Because the user name may have to be converted to all-upper-case characters
  * it must be writable (and not marked as "const").
  */
-static TEXT guest_name[] = "GUEST";
+static char guest_name[] = "GUEST";
 
 /****************************************************************************/
 
-#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 
 /* The AmigaOS 2.x/3.x version needs about 20000 bytes of stack,
  * which is allocated at runtime. This is how it's done with
@@ -428,9 +434,9 @@ const char stack_size_cookie[] = "$STACK: 30000";
 
 /****************************************************************************/
 
-#if defined(__NEWLIB__)
+#if defined( __NEWLIB__ )
 int
-main ( int argc, char ** argv )
+main ( int argc, STR * argv )
 {
 	/* Newlib owns the Workbench message and the startup interfaces. */
 	WBStartup = argc == 0 ? (struct WBStartup *)argv : NULL;
@@ -438,40 +444,40 @@ main ( int argc, char ** argv )
 	return ( smbfs_main () );
 }
 #else
-extern int STDARGS swap_stack_and_call(struct StackSwapStruct * stk,APTR function);
+extern S32 STDARGS swap_stack_and_call ( struct StackSwapStruct * stk, PTR function );
 
 /****************************************************************************/
 
-LONG SAVE_DS
-_start(STRPTR args, LONG args_length, struct ExecBase * exec_base)
+S32 SAVE_DS
+_start ( STR args, S32 args_length, struct ExecBase * exec_base )
 {
-	struct StackSwapStruct * stk = NULL;
-	APTR new_stack = NULL;
-	LONG minimum_stack_size = 20000;
-	LONG new_stack_size = 0;
-	struct Process * this_process;
-	LONG result = RETURN_FAIL;
+	struct StackSwapStruct * stk				= NULL;
+	PTR						 new_stack			= NULL;
+	S32						 minimum_stack_size = 20000;
+	S32						 new_stack_size		= 0;
+	struct Process *		 this_process;
+	S32						 result = RETURN_FAIL;
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
 		SysBase = (struct Library *)exec_base;
 
-		IExec = (struct ExecIFace *)((struct ExecBase *)SysBase)->MainInterface;
+		IExec = (struct ExecIFace *)( (struct ExecBase *)SysBase )->MainInterface;
 	}
-	#else
+#else
 	{
 		SysBase = (struct Library *)AbsExecBase;
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
 	/* Pick up the Workbench startup message, if
 	 * there is one.
 	 */
-	this_process = (struct Process *)FindTask(NULL);
-	if(this_process->pr_CLI == ZERO)
+	this_process = (struct Process *)FindTask ( NULL );
+	if ( this_process->pr_CLI == ZERO )
 	{
-		WaitPort(&this_process->pr_MsgPort);
-		WBStartup = (struct WBStartup *)GetMsg(&this_process->pr_MsgPort);
+		WaitPort ( &this_process->pr_MsgPort );
+		WBStartup = (struct WBStartup *)GetMsg ( &this_process->pr_MsgPort );
 	}
 	else
 	{
@@ -481,110 +487,110 @@ _start(STRPTR args, LONG args_length, struct ExecBase * exec_base)
 	/* Open the libraries we need and check
 	 * whether we could get them.
 	 */
-	DOSBase = OpenLibrary("dos.library",0);
-	UtilityBase = OpenLibrary("utility.library",37);
+	DOSBase		= OpenLibrary ( "dos.library", 0 );
+	UtilityBase = OpenLibrary ( "utility.library", 37 );
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		if(DOSBase != NULL)
+		if ( DOSBase != NULL )
 		{
-			IDOS = (struct DOSIFace *)GetInterface(DOSBase, "main", 1, 0);
-			if(IDOS == NULL)
+			IDOS = (struct DOSIFace *)GetInterface ( DOSBase, "main", 1, 0 );
+			if ( IDOS == NULL )
 			{
-				CloseLibrary(DOSBase);
+				CloseLibrary ( DOSBase );
 				DOSBase = NULL;
 			}
 		}
 
-		if(UtilityBase != NULL)
+		if ( UtilityBase != NULL )
 		{
-			IUtility = (struct UtilityIFace *)GetInterface(UtilityBase, "main", 1, 0);
-			if(IUtility == NULL)
+			IUtility = (struct UtilityIFace *)GetInterface ( UtilityBase, "main", 1, 0 );
+			if ( IUtility == NULL )
 			{
-				CloseLibrary(UtilityBase);
+				CloseLibrary ( UtilityBase );
 				UtilityBase = NULL;
 			}
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	if(UtilityBase == NULL || DOSBase == NULL || DOSBase->lib_Version < MINIMUM_OS_VERSION)
+	if ( UtilityBase == NULL || DOSBase == NULL || DOSBase->lib_Version < MINIMUM_OS_VERSION )
 	{
 		/* Complain loudly if this is not the operating
 		 * system version we expected.
 		 */
-		if(DOSBase != NULL && this_process->pr_CLI != ZERO)
+		if ( DOSBase != NULL && this_process->pr_CLI != ZERO )
 		{
-			STRPTR msg;
+			STR msg;
 
-			#if (MINIMUM_OS_VERSION < 39)
+#if ( MINIMUM_OS_VERSION < 39 )
 			{
 				msg = "AmigaOS 2.04 or higher required.\n";
 			}
-			#else
+#else
 			{
 				msg = "AmigaOS 3.0 or higher required.\n";
 			}
-			#endif /* MINIMUM_OS_VERSION */
+#endif /* MINIMUM_OS_VERSION */
 
-			Write(Output(),msg,strlen(msg));
+			Write ( Output (), msg, strlen ( msg ) );
 		}
 
 		goto out;
 	}
 
-	/* For AmigaOS4 we expect the stack size to be
-	 * sufficient, because of the "STACK" string
-	 * cookie.
-	 */
-	#if defined(__amigaos4__)
+/* For AmigaOS4 we expect the stack size to be
+ * sufficient, because of the "STACK" string
+ * cookie.
+ */
+#if defined( __amigaos4__ )
 	{
-		result = smbfs_main();
+		result = smbfs_main ();
 	}
-	/* For AmigaOS 2.x/3.x we check how much stack size the
-	 * program has available and, if necessary, allocate
-	 * a larger stack and use that instead.
-	 */
-	#else
+/* For AmigaOS 2.x/3.x we check how much stack size the
+ * program has available and, if necessary, allocate
+ * a larger stack and use that instead.
+ */
+#else
 	{
-		#if defined(__SASC) && defined(_PROFILE) && _PROFILE
+#if defined( __SASC ) && defined( _PROFILE ) && _PROFILE
 		{
-			extern int __stdargs _STI_150_Sprof(void);
+			extern S32 __stdargs _STI_150_Sprof ( void );
 
-			_STI_150_Sprof();
+			_STI_150_Sprof ();
 		}
-		#endif
+#endif
 
 		/* Not enough stack size available? */
-		if(get_stack_size() < minimum_stack_size)
+		if ( get_stack_size () < minimum_stack_size )
 		{
 			/* Make the new stack size a multiple of 32 bytes. */
-			new_stack_size = 32 + ((minimum_stack_size + 31UL) & ~31UL);
+			new_stack_size = 32 + ( ( minimum_stack_size + 31UL ) & ~31UL );
 
 			/* Allocate the new stack swapping data structure
 			 * and the stack space separately.
 			 */
-			stk = AllocMem(sizeof(*stk),MEMF_PUBLIC|MEMF_ANY);
-			if(stk == NULL)
+			stk = AllocMem ( sizeof ( *stk ), MEMF_PUBLIC | MEMF_ANY );
+			if ( stk == NULL )
 				goto out;
 
-			new_stack = AllocMem(new_stack_size,MEMF_ANY);
-			if(new_stack == NULL)
+			new_stack = AllocMem ( new_stack_size, MEMF_ANY );
+			if ( new_stack == NULL )
 				goto out;
 
 			/* Fill in the lower and upper bounds, then take care of
 			 * the stack pointer itself.
 			 */
-			stk->stk_Lower		= new_stack;
-			stk->stk_Upper		= ((ULONG)new_stack) + new_stack_size;
-			stk->stk_Pointer	= (APTR)(stk->stk_Upper - 32);
+			stk->stk_Lower	 = new_stack;
+			stk->stk_Upper	 = ( (U32)new_stack ) + new_stack_size;
+			stk->stk_Pointer = (PTR)( stk->stk_Upper - 32 );
 
 			/* Testing: fill the stack with a preset pattern, so that we
 			 * can measure later how much stack space was used.
 			 */
 			/* stack_usage_init(stk); */
 
-			result = swap_stack_and_call(stk,(APTR)smbfs_main);
+			result = swap_stack_and_call ( stk, (PTR)smbfs_main );
 
 			/* Testing: figure out how much stack space was used. */
 			/* Printf("stack size used = %lu\n",stack_usage_exit(stk)); */
@@ -592,66 +598,66 @@ _start(STRPTR args, LONG args_length, struct ExecBase * exec_base)
 		/* Sufficient stack space should be available. */
 		else
 		{
-			result = smbfs_main();
+			result = smbfs_main ();
 		}
 
-		#if defined(__SASC) && defined(_PROFILE) && _PROFILE
+#if defined( __SASC ) && defined( _PROFILE ) && _PROFILE
 		{
-			extern void __stdargs _STD_150_Sprof(void);
+			extern void __stdargs _STD_150_Sprof ( void );
 
-			_STD_150_Sprof();
+			_STD_150_Sprof ();
 		}
-		#endif
+#endif
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
- out:
+out:
 
-	if(stk != NULL)
-		FreeMem(stk, sizeof(*stk));
+	if ( stk != NULL )
+		FreeMem ( stk, sizeof ( *stk ) );
 
-	if(new_stack != NULL && new_stack_size > 0)
-		FreeMem(new_stack,new_stack_size);
+	if ( new_stack != NULL && new_stack_size > 0 )
+		FreeMem ( new_stack, new_stack_size );
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		if(IUtility != NULL)
+		if ( IUtility != NULL )
 		{
-			DropInterface((struct Interface *)IUtility);
+			DropInterface ( (struct Interface *)IUtility );
 			IUtility = NULL;
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	if(UtilityBase != NULL)
+	if ( UtilityBase != NULL )
 	{
-		CloseLibrary(UtilityBase);
+		CloseLibrary ( UtilityBase );
 		UtilityBase = NULL;
 	}
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		if(IDOS != NULL)
+		if ( IDOS != NULL )
 		{
-			DropInterface((struct Interface *)IDOS);
+			DropInterface ( (struct Interface *)IDOS );
 			IDOS = NULL;
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	if(DOSBase != NULL)
+	if ( DOSBase != NULL )
 	{
-		CloseLibrary(DOSBase);
+		CloseLibrary ( DOSBase );
 		DOSBase = NULL;
 	}
 
-	if(WBStartup != NULL)
+	if ( WBStartup != NULL )
 	{
-		Forbid();
-		ReplyMsg((struct Message *)WBStartup);
+		Forbid ();
+		ReplyMsg ( (struct Message *)WBStartup );
 	}
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -659,20 +665,20 @@ _start(STRPTR args, LONG args_length, struct ExecBase * exec_base)
 /* Figure out how much stack size is available to the running
  * Task. Returns the size in bytes.
  */
-static ULONG
-get_stack_size(void)
+static U32
+get_stack_size ( void )
 {
-	struct Task * tc = FindTask(NULL);
-	ULONG upper,lower;
-	ULONG result;
+	struct Task * tc = FindTask ( NULL );
+	U32			  upper, lower;
+	U32			  result;
 
 	/* How much stack size was provided? */
-	upper = (ULONG)tc->tc_SPUpper;
-	lower = (ULONG)tc->tc_SPLower;
+	upper = (U32)tc->tc_SPUpper;
+	lower = (U32)tc->tc_SPLower;
 
 	result = upper - lower;
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -689,41 +695,41 @@ get_stack_size(void)
  * This is needed by stack_usage_exit().
  */
 static void
-stack_usage_init(struct StackSwapStruct * stk)
+stack_usage_init ( struct StackSwapStruct * stk )
 {
-	size_t stack_size = ((ULONG)stk->stk_Upper - (ULONG)stk->stk_Lower);
+	size_t stack_size = ( (U32)stk->stk_Upper - (U32)stk->stk_Lower );
 
-	memset(stk->stk_Lower,STACK_FILL_COOKIE,stack_size);
+	memset ( stk->stk_Lower, STACK_FILL_COOKIE, stack_size );
 }
 
 /* Testing: Check how much stack space was used by looking at where
  * the test pattern previously written to the stack memory was
  * overwritten. Returns how much space was used (in bytes).
  */
-static ULONG
-stack_usage_exit(const struct StackSwapStruct * stk)
+static U32
+stack_usage_exit ( const struct StackSwapStruct * stk )
 {
-	const UBYTE * m = (const UBYTE *)stk->stk_Lower;
-	size_t stack_size = ((ULONG)stk->stk_Upper - (ULONG)stk->stk_Lower);
-	size_t unused_stack_space,i;
+	const U8 * m		  = (const U8 *)stk->stk_Lower;
+	size_t	   stack_size = ( (U32)stk->stk_Upper - (U32)stk->stk_Lower );
+	size_t	   unused_stack_space, i;
 
 	unused_stack_space = 0;
 
 	/* Figure out how much of the stack was used by checking
 	 * if the fill pattern was overwritten.
 	 */
-	for(i = 0 ; i < stack_size ; i++)
+	for ( i = 0; i < stack_size; i++ )
 	{
 		/* Strangely, the first long word is always trashed,
 		 * even if the stack doesn't grow down this far...
 		 */
-		if(i > sizeof(LONG) && m[i] != STACK_FILL_COOKIE)
+		if ( i > sizeof ( S32 ) && m[i] != STACK_FILL_COOKIE )
 			break;
 
 		unused_stack_space++;
 	}
 
-	return(stack_size - unused_stack_space);
+	return ( stack_size - unused_stack_space );
 }
 
 #endif /* __NEWLIB__ */
@@ -734,29 +740,25 @@ stack_usage_exit(const struct StackSwapStruct * stk)
  * and fall back onto a default value if no keyword was provided,
  * or the keyword provided does not match what we have.
  */
-static LONG
-get_switch_status(const TEXT * value,LONG default_value)
+static S32
+get_switch_status ( CONST_STR value, S32 default_value )
 {
-	LONG result = default_value;
+	S32 result = default_value;
 
-	if(value != NULL)
+	if ( value != NULL )
 	{
-		const struct { const TEXT * key; BOOL value; } options[] =
+		const struct
 		{
-			{ "yes",	TRUE },
-			{ "true",	TRUE },
-			{ "on",		TRUE },
-			{ "no",		FALSE },
-			{ "false",	FALSE },
-			{ "off",	FALSE },
-			{ NULL,		0 }
-		};
+			CONST_STR key;
+			BOOL	  value;
+		} options[] = { { "yes", TRUE },	{ "true", TRUE }, { "on", TRUE }, { "no", FALSE },
+						{ "false", FALSE }, { "off", FALSE }, { NULL, 0 } };
 
-		int i;
+		S32 i;
 
-		for(i = 0 ; options[i].key != NULL ; i++)
+		for ( i = 0; options[i].key != NULL; i++ )
 		{
-			if(Stricmp(value, options[i].key) == SAME)
+			if ( Stricmp ( value, options[i].key ) == SAME )
 			{
 				result = options[i].value;
 				break;
@@ -764,7 +766,7 @@ get_switch_status(const TEXT * value,LONG default_value)
 		}
 	}
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -772,169 +774,172 @@ get_switch_status(const TEXT * value,LONG default_value)
 /* Shortcut for retrieving the value of an icon tool type, even if it
  * has more than one name.
  */
-static STRPTR
-get_icon_tool_type_value(TEXT * name,TEXT * alternative_name)
+static STR
+get_icon_tool_type_value ( STR name, STR alternative_name )
 {
-	STRPTR value = NULL;
+	STR value = NULL;
 
-	if(Icon != NULL)
+	if ( Icon != NULL )
 	{
-		value = FindToolType(Icon->do_ToolTypes, name);
-		if(value == NULL && alternative_name != NULL)
-			value = FindToolType(Icon->do_ToolTypes, alternative_name);
+		value = FindToolType ( Icon->do_ToolTypes, name );
+		if ( value == NULL && alternative_name != NULL )
+			value = FindToolType ( Icon->do_ToolTypes, alternative_name );
 	}
 
-	return(value);
+	return ( value );
 }
 
 /****************************************************************************/
 
 /* This is the traditional main() program. */
-static LONG
-smbfs_main(void)
+static S32
+smbfs_main ( void )
 {
 	struct
 	{
-		KEY		Workgroup;
-		KEY		UserName;
-		KEY		Password;
-		KEY		ChangeUserNameCase;
-		KEY		ChangePasswordCase;
-		SWITCH	ChangeCase;
-		SWITCH	CaseSensitive;
-		SWITCH	OmitHidden;
-		SWITCH	Quiet;
-		SWITCH	ReadOnly;
-		SWITCH	RaisePriority;
-		SWITCH	SetEnv;
-		KEY		ClientName;
-		KEY		ServerName;
-		KEY		DeviceName;
-		KEY		VolumeName;
-		KEY		AddVolume;
-		NUMBER	MaxNameLen;
-		NUMBER	CacheSize;
-		NUMBER	CacheTables;
-		NUMBER	CacheExpires;
-		SWITCH	DisableExAll;
-		NUMBER	MaxTransmit;
-		NUMBER	Timeout;
-		NUMBER	TimeZoneOffset;
-		NUMBER	DSTOffset;
-		KEY		ErrorOutput;
-		KEY		Protocol;
-		SWITCH	NetBIOSTransport;
-		SWITCH	WriteBehind;
-		NUMBER	WriteThreshold;
-		NUMBER	ReadThreshold;
-		KEY		ScatterGather;
-		SWITCH	TCPNoDelay;
-		KEY		TCPDelay;
-		NUMBER	SocketReceiveBuf;
-		NUMBER	SocketSendBuf;
-		KEY		SessionSetup;
-		KEY		Unicode;
-		SWITCH	CP437;
-		SWITCH	CP850;
-		KEY		TranslationFile;
-		KEY		Service;
-		NUMBER	DebugLevel;
-		KEY		DebugFile;
-		SWITCH	DumpSMB;
-		NUMBER	DumpSMBLevel;
-		KEY		DumpSMBFile;
+		KEY	   Workgroup;
+		KEY	   UserName;
+		KEY	   Password;
+		KEY	   ChangeUserNameCase;
+		KEY	   ChangePasswordCase;
+		SWITCH ChangeCase;
+		SWITCH CaseSensitive;
+		SWITCH OmitHidden;
+		SWITCH Quiet;
+		SWITCH ReadOnly;
+		SWITCH RaisePriority;
+		SWITCH SetEnv;
+		KEY	   ClientName;
+		KEY	   ServerName;
+		KEY	   DeviceName;
+		KEY	   VolumeName;
+		KEY	   AddVolume;
+		NUMBER MaxNameLen;
+		NUMBER CacheSize;
+		NUMBER CacheTables;
+		NUMBER CacheExpires;
+		SWITCH DisableExAll;
+		NUMBER MaxTransmit;
+		NUMBER Timeout;
+		NUMBER TimeZoneOffset;
+		NUMBER DSTOffset;
+		KEY	   ErrorOutput;
+		KEY	   Protocol;
+		SWITCH NetBIOSTransport;
+		SWITCH WriteBehind;
+		NUMBER WriteThreshold;
+		NUMBER ReadThreshold;
+		KEY	   ScatterGather;
+		SWITCH TCPNoDelay;
+		KEY	   TCPDelay;
+		NUMBER SocketReceiveBuf;
+		NUMBER SocketSendBuf;
+		KEY	   SessionSetup;
+		KEY	   Unicode;
+		SWITCH CP437;
+		SWITCH CP850;
+		KEY	   TranslationFile;
+		KEY	   Service;
+		NUMBER DebugLevel;
+		KEY	   DebugFile;
+		SWITCH DumpSMB;
+		NUMBER DumpSMBLevel;
+		KEY	   DumpSMBFile;
 	} args;
 
-	STRPTR cmd_template =
-		"DOMAIN=WORKGROUP/K,"
-		"USER=USERNAME/K,"
-		"PASSWORD/K,"
-		"CHANGEUSERNAMECASE/K,"
-		"CHANGEPASSWORDCASE/K,"
-		"CHANGECASE/S,"
-		"CASE=CASESENSITIVE/S,"
-		"OMITHIDDEN/S,"
-		"QUIET/S,"
-		"READONLY/S,"
-		"RAISEPRIORITY/S,"
-		"SETENV/S,"
-		"CLIENT=CLIENTNAME/K,"
-		"SERVER=SERVERNAME/K,"
-		"DEVICE=DEVICENAME/K,"
-		"VOLUME=VOLUMENAME/K,"
-		"ADDVOLUME/K,"
-		"MAXNAMELEN/N/K,"
-		"CACHE=CACHESIZE/N/K,"
-		"CACHETABLES/N/K,"
-		"CACHEEXPIRES/N/K,"
-		"DISABLEEXALL/S,"
-		"MAXTRANSMIT/N/K,"
-		"TIMEOUT/N/K,"
-		"TZ=TIMEZONEOFFSET/N/K,"
-		"DST=DSTOFFSET/N/K,"
-		"ERROROUTPUT/K,"
-		"PROTOCOL/K,"
-		"NETBIOS/S,"
-		"WRITEBEHIND/S,"
-		"WRITETHRESHOLD/N/K,"
-		"READTHRESHOLD/N/K,"
-		"SCATTERGATHER/K,"
-		"TCP_NODELAY=TCPNODELAY/S,"
-		"TCPDELAY/K,"
-		"SO_RCVBUF=SOCKETRECEIVEBUFFER/N/K,"
-		"SO_SNDBUF=SOCKETSENDBUFFER/N/K,"
-		"SESSIONSETUP/K,"
-		"UNICODE/K,"
-		"CP437/S,"
-		"CP850/S,"
-		"TRANSLATE=TRANSLATIONFILE/K,"
-		"SHARE=SERVICE/A,"
-		"DEBUGLEVEL=DEBUG/N/K,"
-		"DEBUGFILE/K,"
-		"DUMPSMB/S,"
-		"DUMPSMBLEVEL/N/K,"
-		"DUMPSMBFILE/K";
+	STR cmd_template = "DOMAIN=WORKGROUP/K,"
+					   "USER=USERNAME/K,"
+					   "PASSWORD/K,"
+					   "CHANGEUSERNAMECASE/K,"
+					   "CHANGEPASSWORDCASE/K,"
+					   "CHANGECASE/S,"
+					   "CASE=CASESENSITIVE/S,"
+					   "OMITHIDDEN/S,"
+					   "QUIET/S,"
+					   "READONLY/S,"
+					   "RAISEPRIORITY/S,"
+					   "SETENV/S,"
+					   "CLIENT=CLIENTNAME/K,"
+					   "SERVER=SERVERNAME/K,"
+					   "DEVICE=DEVICENAME/K,"
+					   "VOLUME=VOLUMENAME/K,"
+					   "ADDVOLUME/K,"
+					   "MAXNAMELEN/N/K,"
+					   "CACHE=CACHESIZE/N/K,"
+					   "CACHETABLES/N/K,"
+					   "CACHEEXPIRES/N/K,"
+					   "DISABLEEXALL/S,"
+					   "MAXTRANSMIT/N/K,"
+					   "TIMEOUT/N/K,"
+					   "TZ=TIMEZONEOFFSET/N/K,"
+					   "DST=DSTOFFSET/N/K,"
+					   "ERROROUTPUT/K,"
+					   "PROTOCOL/K,"
+					   "NETBIOS/S,"
+					   "WRITEBEHIND/S,"
+					   "WRITETHRESHOLD/N/K,"
+					   "READTHRESHOLD/N/K,"
+					   "SCATTERGATHER/K,"
+					   "TCP_NODELAY=TCPNODELAY/S,"
+					   "TCPDELAY/K,"
+					   "SO_RCVBUF=SOCKETRECEIVEBUFFER/N/K,"
+					   "SO_SNDBUF=SOCKETSENDBUFFER/N/K,"
+					   "SESSIONSETUP/K,"
+					   "UNICODE/K,"
+					   "CP437/S,"
+					   "CP850/S,"
+					   "TRANSLATE=TRANSLATIONFILE/K,"
+					   "SHARE=SERVICE/A,"
+					   "DEBUGLEVEL=DEBUG/N/K,"
+					   "DEBUGFILE/K,"
+					   "DUMPSMB/S,"
+					   "DUMPSMBLEVEL/N/K,"
+					   "DUMPSMBFILE/K";
 
-	BPTR debug_file = ZERO;
+	BPTR debug_file		  = ZERO;
 	BOOL close_debug_file = FALSE;
-	TEXT program_name[MAX_FILENAME_LEN+1];
-	LONG result = RETURN_FAIL;
-	LONG tz_number, dst_number, debug_number;
-	LONG cache_size = 0;
-	LONG cache_tables = 1;
-	LONG max_transmit = -1;
-	LONG smb_write_threshold = 0;
-	LONG smb_read_threshold = 0;
-	LONG timeout = 0;
-	LONG socket_receive_buffer = 0;
-	LONG socket_send_buffer = 0;
-	TEXT env_protocol[8];
-	TEXT env_workgroup_name[17];
-	TEXT env_user_name[64];
-	TEXT env_password[64];
+	char program_name[MAX_FILENAME_LEN + 1];
+	S32	 result = RETURN_FAIL;
+	LONG tz_number, dst_number;
+#if DEBUG
+	LONG debug_number;
+#endif
+	LONG				  cache_size			= 0;
+	LONG				  cache_tables			= 1;
+	LONG				  max_transmit			= -1;
+	LONG				  smb_write_threshold	= 0;
+	LONG				  smb_read_threshold	= 0;
+	LONG				  timeout				= 0;
+	LONG				  socket_receive_buffer = 0;
+	LONG				  socket_send_buffer	= 0;
+	char				  env_protocol[8];
+	char				  env_workgroup_name[17];
+	char				  env_user_name[64];
+	char				  env_password[64];
 	struct smb_url_args * smb_url_args = NULL;
 
 	/* Don't emit any debugging output before we are ready. */
-	SETDEBUGLEVEL(0);
+	SETDEBUGLEVEL ( 0 );
 
 	/* This needs to be set up properly for report_error()
 	 * to work. The cleanup() function will eventually
 	 * call it.
 	 */
-	NewList((struct List *)&ErrorList);
+	NewList ( (struct List *)&ErrorList );
 
 	/* The command parameters will be filled in either from
 	 * icon tool types or from the CLI command line arguments.
 	 */
-	memset(&args,0,sizeof(args));
+	memset ( &args, 0, sizeof ( args ) );
 
 	/* Make sure that we can allocate memory from the
 	 * local pool.
 	 */
-	MemoryPool = CreatePool(MEMF_ANY|MEMF_PUBLIC, 4096, 4096);
-	if(MemoryPool == NULL)
+	MemoryPool = AllocSysObjectTags ( ASOT_MEMPOOL, ASOPOOL_MFlags, MEMF_SHARED, ASOPOOL_Puddle, 4096, ASOPOOL_Threshold, 4096,
+									  TAG_END );
+	if ( MemoryPool == NULL )
 	{
-		report_error("Could not create memory pool.");
+		report_error ( "Could not create memory pool." );
 		goto out;
 	}
 
@@ -942,21 +947,21 @@ smbfs_main(void)
 	 * command parameters will have to be read from the
 	 * icon tool types.
 	 */
-	if(WBStartup != NULL)
+	if ( WBStartup != NULL )
 	{
-		TEXT * smb_url = NULL;
-		TEXT * icon_file_name;
+		STR	 smb_url = NULL;
+		STR	 icon_file_name;
 		BPTR icon_file_lock;
-		STRPTR str;
+		STR	 str;
 		BPTR old_dir;
-		int size;
-		int n;
+		S32	 size;
+		S32	 n;
 
 		/* Get the name of the program, as it was launched
 		 * from Workbench. We actually prefer the name of
 		 * the first project file, if there is one.
 		 */
-		if(WBStartup->sm_NumArgs > 1)
+		if ( WBStartup->sm_NumArgs > 1 )
 			n = 1;
 		else
 			n = 0;
@@ -964,57 +969,57 @@ smbfs_main(void)
 		icon_file_name = WBStartup->sm_ArgList[n].wa_Name;
 		icon_file_lock = WBStartup->sm_ArgList[n].wa_Lock;
 
-		strlcpy(program_name,FilePart(icon_file_name),sizeof(program_name));
+		strlcpy ( program_name, FilePart ( icon_file_name ), sizeof ( program_name ) );
 
-		SETPROGRAMNAME(program_name);
+		SETPROGRAMNAME ( program_name );
 
 		/* Now open icon.library and read that icon. */
-		IconBase = OpenLibrary("icon.library",0);
+		IconBase = OpenLibrary ( "icon.library", 0 );
 
-		#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 		{
-			if(IconBase != NULL)
+			if ( IconBase != NULL )
 			{
-				IIcon = (struct IconIFace *)GetInterface(IconBase, "main", 1, 0);
-				if(IIcon == NULL)
+				IIcon = (struct IconIFace *)GetInterface ( IconBase, "main", 1, 0 );
+				if ( IIcon == NULL )
 				{
-					CloseLibrary(IconBase);
+					CloseLibrary ( IconBase );
 					IconBase = NULL;
 				}
 			}
 		}
-		#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-		if(IconBase == NULL)
+		if ( IconBase == NULL )
 		{
-			report_error("Could not open 'icon.library'.");
+			report_error ( "Could not open 'icon.library'." );
 			goto out;
 		}
 
-		old_dir = CurrentDir(icon_file_lock);
-		Icon = GetDiskObject(icon_file_name);
-		CurrentDir(old_dir);
+		old_dir = CurrentDir ( icon_file_lock );
+		Icon	= GetDiskObject ( icon_file_name );
+		CurrentDir ( old_dir );
 
-		if(Icon == NULL)
+		if ( Icon == NULL )
 		{
-			report_error("Icon file for '%s' not found.", icon_file_name);
+			report_error ( "Icon file for '%s' not found.", icon_file_name );
 			goto out;
 		}
 
 		/* Only input validation errors are reported below. */
 		result = RETURN_ERROR;
 
-		/* Get the debug options ready before we will deal
-		 * with the remaining parameters.
-		 */
-		#if DEBUG
+/* Get the debug options ready before we will deal
+ * with the remaining parameters.
+ */
+#if DEBUG
 		{
-			str = get_icon_tool_type_value("DEBUG","DEBUGLEVEL");
-			if(str != NULL)
+			str = get_icon_tool_type_value ( "DEBUG", "DEBUGLEVEL" );
+			if ( str != NULL )
 			{
-				if(StrToLong(str,&debug_number) == -1 || debug_number < 0)
+				if ( StrToLong ( str, &debug_number ) == -1 || debug_number < 0 )
 				{
-					report_error("Invalid number '%s' for 'DEBUG' parameter.",str);
+					report_error ( "Invalid number '%s' for 'DEBUG' parameter.", str );
 					goto out;
 				}
 
@@ -1022,25 +1027,23 @@ smbfs_main(void)
 			}
 
 			/* Configure the debugging options. */
-			if(args.DebugLevel != NULL)
-				SETDEBUGLEVEL(*args.DebugLevel);
+			if ( args.DebugLevel != NULL )
+				SETDEBUGLEVEL ( *args.DebugLevel );
 			else
-				SETDEBUGLEVEL(0);
+				SETDEBUGLEVEL ( 0 );
 
-			args.DebugFile = get_icon_tool_type_value("DEBUGFILE",NULL);
-			if(args.DebugFile != NULL)
+			args.DebugFile = get_icon_tool_type_value ( "DEBUGFILE", NULL );
+			if ( args.DebugFile != NULL )
 			{
 				/* Try to append the output to an existing file
 				 * or create a new file instead.
 				 */
-				debug_file = Open(args.DebugFile,MODE_READWRITE);
-				if(debug_file != ZERO)
+				debug_file = Open ( args.DebugFile, MODE_READWRITE );
+				if ( debug_file != ZERO )
 				{
-					D_S(struct FileInfoBlock, fib);
+					SetFileHandleAttrTags ( debug_file, FH_BufferMode, BUF_LINE, FH_BufferSize, 512, TAG_END );
 
-					SetVBuf(debug_file, NULL, BUF_LINE, 512);
-
-					Seek(debug_file,0,OFFSET_END);
+					ChangeFilePosition ( debug_file, 0, OFFSET_END );
 
 					close_debug_file = TRUE;
 
@@ -1048,97 +1051,96 @@ smbfs_main(void)
 					 * line feeds to it, so that any new output
 					 * will be separated from the old contents.
 					 */
-					if(ExamineFH(debug_file, fib) && fib->fib_Size > 0)
-						FPrintf(debug_file,"\n\n");
+					if ( GetFileSize ( debug_file ) > 0 )
+						FPrintf ( debug_file, "\n\n" );
 
-					SETDEBUGFILE(debug_file);
+					SETDEBUGFILE ( debug_file );
 
-					D(("%s (%s)", VERS, DATE));
+					D ( ( "%s (%s)", VERS, DATE ) );
 				}
 			}
 		}
-		#else
+#else
 		{
-			if(get_icon_tool_type_value("DEBUG","DEBUGLEVEL") != NULL || get_icon_tool_type_value("DEBUGFILE",NULL) != NULL)
+			if ( get_icon_tool_type_value ( "DEBUG", "DEBUGLEVEL" ) != NULL
+				 || get_icon_tool_type_value ( "DEBUGFILE", NULL ) != NULL )
 			{
-				report_error("This version of the smbfs program has no built-in debug support.");
+				report_error ( "This version of the smbfs program has no built-in debug support." );
 				goto out;
 			}
 		}
-		#endif /* DEBUG */
+#endif /* DEBUG */
 
 		/* Examine the icon's tool types and use the
 		 * information to fill the startup parameter
 		 * data structure.
 		 */
-		args.Service = get_icon_tool_type_value("SERVICE", "SHARE");
-		if(args.Service == NULL)
+		args.Service = get_icon_tool_type_value ( "SERVICE", "SHARE" );
+		if ( args.Service == NULL )
 		{
-			report_error("'SERVICE' parameter needs an argument.");
+			report_error ( "'SERVICE' parameter needs an argument." );
 			goto out;
 		}
 
 		/* Check if the service name is an SMB url. */
-		if(could_be_smb_url(args.Service))
+		if ( could_be_smb_url ( args.Service ) )
 		{
-			smb_url = (TEXT *)args.Service;
+			smb_url = (STR)args.Service;
 
-			smb_url_args = parse_smb_url_args(smb_url);
-			if(smb_url_args == NULL)
+			smb_url_args = parse_smb_url_args ( smb_url );
+			if ( smb_url_args == NULL )
 			{
-				report_error("Not enough memory.");
+				report_error ( "Not enough memory." );
 				goto out;
 			}
 		}
 
-		if(smb_url_args != NULL)
+		if ( smb_url_args != NULL )
 		{
 			/* We need both a server and a share name for the
 			 * SMB URL to be useful.
 			 */
-			if(smb_url_args->server != NULL && smb_url_args->share != NULL)
+			if ( smb_url_args->server != NULL && smb_url_args->share != NULL )
 			{
-				STRPTR new_service;
-				int new_service_size;
+				STR new_service;
+				S32 new_service_size;
 
 				/* Combine share name, an optional port number/service name
 				 * and the share name.
 				 */
-				new_service_size = 1 +
-					2 + strlen(smb_url_args->server) +
-					1 + strlen(smb_url_args->share);
+				new_service_size = 1 + 2 + strlen ( smb_url_args->server ) + 1 + strlen ( smb_url_args->share );
 
-				if(smb_url_args->port != NULL)
-					new_service_size += 1 + strlen(smb_url_args->port);
+				if ( smb_url_args->port != NULL )
+					new_service_size += 1 + strlen ( smb_url_args->port );
 
-				new_service = malloc(new_service_size);
-				if(new_service != NULL)
+				new_service = malloc ( new_service_size );
+				if ( new_service != NULL )
 				{
-					strlcpy(new_service, "//", new_service_size);
-					strlcat(new_service, smb_url_args->server, new_service_size);
+					strlcpy ( new_service, "//", new_service_size );
+					strlcat ( new_service, smb_url_args->server, new_service_size );
 
-					if(smb_url_args->port != NULL)
+					if ( smb_url_args->port != NULL )
 					{
-						strlcat(new_service, ":", new_service_size);
-						strlcat(new_service, smb_url_args->port, new_service_size);
+						strlcat ( new_service, ":", new_service_size );
+						strlcat ( new_service, smb_url_args->port, new_service_size );
 					}
 
-					strlcat(new_service, "/", new_service_size);
-					strlcat(new_service, smb_url_args->share, new_service_size);
+					strlcat ( new_service, "/", new_service_size );
+					strlcat ( new_service, smb_url_args->share, new_service_size );
 
-					D(("SMB URL translates into service '%s'.", new_service));
+					D ( ( "SMB URL translates into service '%s'.", new_service ) );
 
 					args.Service = new_service;
 				}
 				else
 				{
-					report_error("Not enough memory.");
+					report_error ( "Not enough memory." );
 					goto out;
 				}
 			}
 			else
 			{
-				report_error("Service '%s' lacks a complete server and share description.", smb_url);
+				report_error ( "Service '%s' lacks a complete server and share description.", smb_url );
 				smb_url_args = NULL;
 			}
 		}
@@ -1146,194 +1148,194 @@ smbfs_main(void)
 		/* Set up the name of the program, as it will be
 		 * displayed in error requesters.
 		 */
-		size = strlen(icon_file_name) + strlen(" ''") + strlen(args.Service)+1;
+		size = strlen ( icon_file_name ) + strlen ( " ''" ) + strlen ( args.Service ) + 1;
 
-		NewProgramName = AllocVec(size,MEMF_ANY|MEMF_PUBLIC);
-		if(NewProgramName != NULL)
-			LocalSNPrintf(NewProgramName,size,"%s '%s'",icon_file_name,args.Service);
+		NewProgramName = AllocVecTags ( size, AVT_Type, MEMF_SHARED, TAG_END );
+		if ( NewProgramName != NULL )
+			LocalSNPrintf ( NewProgramName, size, "%s '%s'", icon_file_name, args.Service );
 
 		/* Use the SMB URL's domain information, if provided. */
-		if(smb_url_args != NULL && smb_url_args->domain != NULL)
+		if ( smb_url_args != NULL && smb_url_args->domain != NULL )
 			args.Workgroup = smb_url_args->domain;
 		else
-			args.Workgroup = get_icon_tool_type_value("DOMAIN", "WORKGROUP");
+			args.Workgroup = get_icon_tool_type_value ( "DOMAIN", "WORKGROUP" );
 
 		/* Use the SMB URL's user name information, if provided. */
-		if(smb_url_args != NULL && smb_url_args->username != NULL)
+		if ( smb_url_args != NULL && smb_url_args->username != NULL )
 			args.UserName = smb_url_args->username;
 		else
-			args.UserName = get_icon_tool_type_value("USER", "USERNAME");
+			args.UserName = get_icon_tool_type_value ( "USER", "USERNAME" );
 
 		/* Use the SMB URL's password information, if provided. */
-		if(smb_url_args != NULL && smb_url_args->password != NULL)
+		if ( smb_url_args != NULL && smb_url_args->password != NULL )
 			args.Password = smb_url_args->password;
 		else
-			args.Password = get_icon_tool_type_value("PASSWORD", NULL);
+			args.Password = get_icon_tool_type_value ( "PASSWORD", NULL );
 
-		str = get_icon_tool_type_value("CHANGEUSERNAMECASE", NULL);
-		args.ChangeUserNameCase = (str != NULL) ? str : (STRPTR)"yes";
+		str						= get_icon_tool_type_value ( "CHANGEUSERNAMECASE", NULL );
+		args.ChangeUserNameCase = ( str != NULL ) ? str : ( STR ) "yes";
 
-		args.ChangePasswordCase = get_icon_tool_type_value("CHANGEPASSWORDCASE", NULL);
-		if(args.ChangePasswordCase == NULL && get_icon_tool_type_value("CHANGECASE", NULL) != NULL)
-			args.ChangePasswordCase = (STRPTR)"yes";
+		args.ChangePasswordCase = get_icon_tool_type_value ( "CHANGEPASSWORDCASE", NULL );
+		if ( args.ChangePasswordCase == NULL && get_icon_tool_type_value ( "CHANGECASE", NULL ) != NULL )
+			args.ChangePasswordCase = ( STR ) "yes";
 
-		args.TCPDelay = get_icon_tool_type_value("TCPDELAY", NULL);
-		if(args.TCPDelay == NULL && get_icon_tool_type_value("TCPNODELAY", "TCP_NODELAY") != NULL)
+		args.TCPDelay = get_icon_tool_type_value ( "TCPDELAY", NULL );
+		if ( args.TCPDelay == NULL && get_icon_tool_type_value ( "TCPNODELAY", "TCP_NODELAY" ) != NULL )
 			args.TCPDelay = "no";
 
-		args.DisableExAll = get_icon_tool_type_value("DISABLEEXALL", NULL) != NULL;
-		args.OmitHidden = get_icon_tool_type_value("OMITHIDDEN", NULL) != NULL;
-		args.Quiet = get_icon_tool_type_value("QUIET", NULL) != NULL;
-		args.ReadOnly = get_icon_tool_type_value("READONLY", NULL) != NULL;
-		args.RaisePriority = get_icon_tool_type_value("RAISEPRIORITY", NULL) != NULL;
-		args.CaseSensitive = get_icon_tool_type_value("CASE", "CASESENSITIVE") != NULL;
-		args.NetBIOSTransport = get_icon_tool_type_value("NETBIOS", NULL) != NULL;
-		args.WriteBehind = get_icon_tool_type_value("WRITEBEHIND", NULL) != NULL;
+		args.DisableExAll	  = get_icon_tool_type_value ( "DISABLEEXALL", NULL ) != NULL;
+		args.OmitHidden		  = get_icon_tool_type_value ( "OMITHIDDEN", NULL ) != NULL;
+		args.Quiet			  = get_icon_tool_type_value ( "QUIET", NULL ) != NULL;
+		args.ReadOnly		  = get_icon_tool_type_value ( "READONLY", NULL ) != NULL;
+		args.RaisePriority	  = get_icon_tool_type_value ( "RAISEPRIORITY", NULL ) != NULL;
+		args.CaseSensitive	  = get_icon_tool_type_value ( "CASE", "CASESENSITIVE" ) != NULL;
+		args.NetBIOSTransport = get_icon_tool_type_value ( "NETBIOS", NULL ) != NULL;
+		args.WriteBehind	  = get_icon_tool_type_value ( "WRITEBEHIND", NULL ) != NULL;
 
-		args.ClientName = get_icon_tool_type_value("CLIENT", "CLIENTNAME");
-		args.ServerName = get_icon_tool_type_value("SERVER", "SERVERNAME");
-		args.DeviceName = get_icon_tool_type_value("DEVICE", "DEVICENAME");
-		args.VolumeName = get_icon_tool_type_value("VOLUME", "VOLUMENAME");
+		args.ClientName = get_icon_tool_type_value ( "CLIENT", "CLIENTNAME" );
+		args.ServerName = get_icon_tool_type_value ( "SERVER", "SERVERNAME" );
+		args.DeviceName = get_icon_tool_type_value ( "DEVICE", "DEVICENAME" );
+		args.VolumeName = get_icon_tool_type_value ( "VOLUME", "VOLUMENAME" );
 
-		if(args.VolumeName == NULL)
-			args.AddVolume = get_icon_tool_type_value("ADDVOLUME", NULL);
+		if ( args.VolumeName == NULL )
+			args.AddVolume = get_icon_tool_type_value ( "ADDVOLUME", NULL );
 
-		str = get_icon_tool_type_value("MAXNAMELEN", NULL);
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "MAXNAMELEN", NULL );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&MaxNameLen) == -1)
+			if ( StrToLong ( str, &MaxNameLen ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'MAXNAMELEN' parameter.",str);
+				report_error ( "Invalid number '%s' for 'MAXNAMELEN' parameter.", str );
 				goto out;
 			}
 
 			args.MaxNameLen = &MaxNameLen;
 		}
 
-		str = get_icon_tool_type_value("WRITETHRESHOLD", NULL);
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "WRITETHRESHOLD", NULL );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&smb_write_threshold) == -1)
+			if ( StrToLong ( str, &smb_write_threshold ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'WRITETHRESHOLD' parameter.",str);
+				report_error ( "Invalid number '%s' for 'WRITETHRESHOLD' parameter.", str );
 				goto out;
 			}
 
 			args.WriteThreshold = &smb_write_threshold;
 		}
 
-		str = get_icon_tool_type_value("READTHRESHOLD", NULL);
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "READTHRESHOLD", NULL );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&smb_read_threshold) == -1)
+			if ( StrToLong ( str, &smb_read_threshold ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'READTHRESHOLD' parameter.",str);
+				report_error ( "Invalid number '%s' for 'READTHRESHOLD' parameter.", str );
 				goto out;
 			}
 
 			args.ReadThreshold = &smb_read_threshold;
 		}
 
-		args.ScatterGather = get_icon_tool_type_value("SCATTERGATHER", NULL);
+		args.ScatterGather = get_icon_tool_type_value ( "SCATTERGATHER", NULL );
 
-		str = get_icon_tool_type_value("TZ","TIMEZONEOFFSET");
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "TZ", "TIMEZONEOFFSET" );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&tz_number) == -1)
+			if ( StrToLong ( str, &tz_number ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'TIMEZONEOFFSET' parameter.",str);
+				report_error ( "Invalid number '%s' for 'TIMEZONEOFFSET' parameter.", str );
 				goto out;
 			}
 
 			args.TimeZoneOffset = &tz_number;
 		}
 
-		str = get_icon_tool_type_value("DST", "DSTOFFSET");
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "DST", "DSTOFFSET" );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&dst_number) == -1)
+			if ( StrToLong ( str, &dst_number ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'DSTOFFSET' parameter.",str);
+				report_error ( "Invalid number '%s' for 'DSTOFFSET' parameter.", str );
 				goto out;
 			}
 
 			args.DSTOffset = &dst_number;
 		}
 
-		args.Protocol = get_icon_tool_type_value("PROTOCOL", NULL);
-		args.SessionSetup = get_icon_tool_type_value("SESSIONSETUP", NULL);
+		args.Protocol	  = get_icon_tool_type_value ( "PROTOCOL", NULL );
+		args.SessionSetup = get_icon_tool_type_value ( "SESSIONSETUP", NULL );
 
-		args.TranslationFile = get_icon_tool_type_value("TRANSLATE", "TRANSLATIONFILE");
-		args.Unicode = get_icon_tool_type_value("UNICODE", NULL);
-		args.CP437 = get_icon_tool_type_value("CP437", NULL) != NULL;
-		args.CP850 = get_icon_tool_type_value("CP850", NULL) != NULL;
+		args.TranslationFile = get_icon_tool_type_value ( "TRANSLATE", "TRANSLATIONFILE" );
+		args.Unicode		 = get_icon_tool_type_value ( "UNICODE", NULL );
+		args.CP437			 = get_icon_tool_type_value ( "CP437", NULL ) != NULL;
+		args.CP850			 = get_icon_tool_type_value ( "CP850", NULL ) != NULL;
 
-		str = get_icon_tool_type_value("CACHE","CACHESIZE");
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "CACHE", "CACHESIZE" );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&cache_size) == -1)
+			if ( StrToLong ( str, &cache_size ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'CACHE' parameter.",str);
+				report_error ( "Invalid number '%s' for 'CACHE' parameter.", str );
 				goto out;
 			}
 
 			args.CacheSize = &cache_size;
 		}
 
-		str = get_icon_tool_type_value("CACHETABLES",NULL);
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "CACHETABLES", NULL );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&cache_tables) == -1)
+			if ( StrToLong ( str, &cache_tables ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'CACHETABLES' parameter.",str);
+				report_error ( "Invalid number '%s' for 'CACHETABLES' parameter.", str );
 				goto out;
 			}
 
 			args.CacheTables = &cache_tables;
 		}
 
-		str = get_icon_tool_type_value("MAXTRANSMIT", NULL);
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "MAXTRANSMIT", NULL );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&max_transmit) == -1)
+			if ( StrToLong ( str, &max_transmit ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'MAXTRANSMIT' parameter.",str);
+				report_error ( "Invalid number '%s' for 'MAXTRANSMIT' parameter.", str );
 				goto out;
 			}
 
 			args.MaxTransmit = &max_transmit;
 		}
 
-		str = get_icon_tool_type_value("TIMEOUT", NULL);
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "TIMEOUT", NULL );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&timeout) == -1)
+			if ( StrToLong ( str, &timeout ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'TIMEOUT' parameter.",str);
+				report_error ( "Invalid number '%s' for 'TIMEOUT' parameter.", str );
 				goto out;
 			}
 
 			args.Timeout = &timeout;
 		}
 
-		str = get_icon_tool_type_value("SOCKETRECEIVEBUFFER", "SO_RCVBUF");
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "SOCKETRECEIVEBUFFER", "SO_RCVBUF" );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&socket_receive_buffer) == -1)
+			if ( StrToLong ( str, &socket_receive_buffer ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'SOCKETRECEIVEBUFFER' parameter.",str);
+				report_error ( "Invalid number '%s' for 'SOCKETRECEIVEBUFFER' parameter.", str );
 				goto out;
 			}
 
 			args.SocketReceiveBuf = &socket_receive_buffer;
 		}
 
-		str = get_icon_tool_type_value("SOCKETSENDBUFFER", "SO_SENDBUF");
-		if(str != NULL)
+		str = get_icon_tool_type_value ( "SOCKETSENDBUFFER", "SO_SENDBUF" );
+		if ( str != NULL )
 		{
-			if(StrToLong(str,&socket_send_buffer) == -1)
+			if ( StrToLong ( str, &socket_send_buffer ) == -1 )
 			{
-				report_error("Invalid number '%s' for 'SOCKETSENDBUFFER' parameter.",str);
+				report_error ( "Invalid number '%s' for 'SOCKETSENDBUFFER' parameter.", str );
 				goto out;
 			}
 
@@ -1342,44 +1344,42 @@ smbfs_main(void)
 	}
 	else
 	{
-		const TEXT * name;
-		int size;
+		CONST_STR name;
+		S32		  size;
 
 		/* Only input validation errors are reported below. */
 		result = RETURN_ERROR;
 
-		GetProgramName(program_name,sizeof(program_name));
+		GetProgramName ( program_name, sizeof ( program_name ) );
 
-		SETPROGRAMNAME(FilePart(program_name));
+		SETPROGRAMNAME ( FilePart ( program_name ) );
 
-		Parameters = ReadArgs(cmd_template,(LONG *)&args,NULL);
-		if(Parameters == NULL)
+		Parameters = ReadArgs ( cmd_template, (LONG *)&args, NULL );
+		if ( Parameters == NULL )
 		{
-			PrintFault(IoErr(),FilePart(program_name));
+			PrintFault ( IoErr (), FilePart ( program_name ) );
 			goto out;
 		}
 
-		#if DEBUG
+#if DEBUG
 		{
 			/* Configure the debugging options. */
-			if(args.DebugLevel != NULL)
-				SETDEBUGLEVEL(*args.DebugLevel);
+			if ( args.DebugLevel != NULL )
+				SETDEBUGLEVEL ( *args.DebugLevel );
 			else
-				SETDEBUGLEVEL(0);
+				SETDEBUGLEVEL ( 0 );
 
-			if(args.DebugFile != NULL)
+			if ( args.DebugFile != NULL )
 			{
 				/* Try to append the output to an existing file
 				 * or create a new file instead.
 				 */
-				debug_file = Open(args.DebugFile,MODE_READWRITE);
-				if(debug_file != ZERO)
+				debug_file = Open ( args.DebugFile, MODE_READWRITE );
+				if ( debug_file != ZERO )
 				{
-					D_S(struct FileInfoBlock, fib);
+					SetFileHandleAttrTags ( debug_file, FH_BufferMode, BUF_LINE, FH_BufferSize, 512, TAG_END );
 
-					SetVBuf(debug_file, NULL, BUF_LINE, 512);
-
-					Seek(debug_file,0,OFFSET_END);
+					ChangeFilePosition ( debug_file, 0, OFFSET_END );
 
 					close_debug_file = TRUE;
 
@@ -1387,127 +1387,120 @@ smbfs_main(void)
 					 * line feeds to it, so that any new output
 					 * will be separated from the old contents.
 					 */
-					if(ExamineFH(debug_file, fib) && fib->fib_Size > 0)
-						FPrintf(debug_file,"\n\n");
+					if ( GetFileSize ( debug_file ) > 0 )
+						FPrintf ( debug_file, "\n\n" );
 				}
 			}
 			else
 			{
-				debug_file = Output();
+				debug_file = Output ();
 			}
 
-			SETDEBUGFILE(debug_file);
+			SETDEBUGFILE ( debug_file );
 		}
-		#else
+#else
 		{
-			if(args.DebugLevel != NULL || args.DebugFile != NULL)
+			if ( args.DebugLevel != NULL || args.DebugFile != NULL )
 			{
-				report_error("This version of the smbfs program has no built-in debug support.");
+				report_error ( "This version of the smbfs program has no built-in debug support." );
 				goto out;
 			}
 		}
-		#endif /* DEBUG */
+#endif /* DEBUG */
 
-		D(("%s (%s)", VERS, DATE));
+		D ( ( "%s (%s)", VERS, DATE ) );
 
-		if(could_be_smb_url(args.Service))
+		if ( could_be_smb_url ( args.Service ) )
 		{
-			smb_url_args = parse_smb_url_args(args.Service);
-			if(smb_url_args != NULL)
+			smb_url_args = parse_smb_url_args ( args.Service );
+			if ( smb_url_args != NULL )
 			{
-				if(smb_url_args->server != NULL && smb_url_args->share)
+				if ( smb_url_args->server != NULL && smb_url_args->share )
 				{
-					STRPTR new_service;
-					int new_service_size;
+					STR new_service;
+					S32 new_service_size;
 
-					new_service_size = 1 +
-						2 + strlen(smb_url_args->server) +
-						1 + strlen(smb_url_args->share);
+					new_service_size = 1 + 2 + strlen ( smb_url_args->server ) + 1 + strlen ( smb_url_args->share );
 
-					if(smb_url_args->port != NULL)
-						new_service_size += 1 + strlen(smb_url_args->port);
+					if ( smb_url_args->port != NULL )
+						new_service_size += 1 + strlen ( smb_url_args->port );
 
-					new_service = malloc(new_service_size);
-					if(new_service != NULL)
+					new_service = malloc ( new_service_size );
+					if ( new_service != NULL )
 					{
-						strlcpy(new_service, "//", new_service_size);
-						strlcat(new_service, smb_url_args->server, new_service_size);
+						strlcpy ( new_service, "//", new_service_size );
+						strlcat ( new_service, smb_url_args->server, new_service_size );
 
-						if(smb_url_args->port != NULL)
+						if ( smb_url_args->port != NULL )
 						{
-							strlcat(new_service, ":", new_service_size);
-							strlcat(new_service, smb_url_args->port, new_service_size);
+							strlcat ( new_service, ":", new_service_size );
+							strlcat ( new_service, smb_url_args->port, new_service_size );
 						}
 
-						strlcat(new_service, "/", new_service_size);
-						strlcat(new_service, smb_url_args->share, new_service_size);
+						strlcat ( new_service, "/", new_service_size );
+						strlcat ( new_service, smb_url_args->share, new_service_size );
 
-						D(("SMB URL translates into service '%s'.", new_service));
+						D ( ( "SMB URL translates into service '%s'.", new_service ) );
 
 						args.Service = new_service;
 
 						/* Use the domain, user name and password information,
 						 * if provided.
 						 */
-						if(smb_url_args->domain != NULL)
+						if ( smb_url_args->domain != NULL )
 							args.Workgroup = smb_url_args->domain;
 
-						if(smb_url_args->username != NULL)
+						if ( smb_url_args->username != NULL )
 							args.UserName = smb_url_args->username;
 
-						if(smb_url_args->password != NULL)
+						if ( smb_url_args->password != NULL )
 							args.Password = smb_url_args->password;
 					}
 					else
 					{
-						PrintFault(ERROR_NO_FREE_STORE, FilePart(program_name));
+						PrintFault ( ERROR_NO_FREE_STORE, FilePart ( program_name ) );
 						goto out;
 					}
 				}
 				else
 				{
-					report_error("Service '%s' lacks a complete server and share description.", args.Service);
+					report_error ( "Service '%s' lacks a complete server and share description.", args.Service );
 					goto out;
 				}
 			}
 			else
 			{
-				PrintFault(ERROR_NO_FREE_STORE, FilePart(program_name));
+				PrintFault ( ERROR_NO_FREE_STORE, FilePart ( program_name ) );
 				goto out;
 			}
 		}
 
-		ASSERT( args.Service != NULL );
+		ASSERT ( args.Service != NULL );
 
 		/* Set up the name of the program, as it will be
 		 * displayed in the process status list.
 		 */
-		name = FilePart(program_name);
+		name = FilePart ( program_name );
 
-		size = strlen(name) + strlen(" ''") + strlen(args.Service)+1;
+		size = strlen ( name ) + strlen ( " ''" ) + strlen ( args.Service ) + 1;
 
-		NewProgramName = AllocVec(size,MEMF_ANY|MEMF_PUBLIC);
-		if(NewProgramName != NULL)
-			LocalSNPrintf(NewProgramName,size,"%s '%s'",name,args.Service);
+		NewProgramName = AllocVecTags ( size, AVT_Type, MEMF_SHARED, TAG_END );
+		if ( NewProgramName != NULL )
+			LocalSNPrintf ( NewProgramName, size, "%s '%s'", name, args.Service );
 	}
 
 	/* If no workgroup/domain was given, try the environment variables. */
-	if(args.Workgroup == NULL)
+	if ( args.Workgroup == NULL )
 	{
-		static const char * names[] =
-		{
-			"smbfs_domain",
-			"smbfs_workgroup",
-			NULL
-		};
+		static CONST_STR names[] = { "smbfs_domain", "smbfs_workgroup", NULL };
 
-		int i;
+		S32 i;
 
-		for(i = 0 ; names[i] != NULL ; i++)
+		for ( i = 0; names[i] != NULL; i++ )
 		{
-			if(GetVar(names[i],env_workgroup_name,sizeof(env_workgroup_name),0) > 0)
+			if ( GetVar ( names[i], env_workgroup_name, sizeof ( env_workgroup_name ), 0 ) > 0 )
 			{
-				D(("using WORKGROUP='%s' stored in '%s' environment variable.", env_workgroup_name, names[i]));
+				D ( ( "using WORKGROUP='%s' stored in '%s' environment variable.", env_workgroup_name, names[i] ) );
 
 				args.Workgroup = env_workgroup_name;
 				break;
@@ -1516,22 +1509,17 @@ smbfs_main(void)
 	}
 
 	/* If no user name was given, try the environment variables. */
-	if(args.UserName == NULL)
+	if ( args.UserName == NULL )
 	{
-		static const char * names[] =
-		{
-			"smbfs_user",
-			"smbfs_username",
-			NULL
-		};
+		static CONST_STR names[] = { "smbfs_user", "smbfs_username", NULL };
 
-		int i;
+		S32 i;
 
-		for(i = 0 ; names[i] != NULL ; i++)
+		for ( i = 0; names[i] != NULL; i++ )
 		{
-			if(GetVar(names[i],env_user_name,sizeof(env_user_name),0) > 0)
+			if ( GetVar ( names[i], env_user_name, sizeof ( env_user_name ), 0 ) > 0 )
 			{
-				D(("using USER='%s' stored in '%s' environment variable.", env_user_name, names[i]));
+				D ( ( "using USER='%s' stored in '%s' environment variable.", env_user_name, names[i] ) );
 
 				args.UserName = env_user_name;
 				break;
@@ -1540,106 +1528,106 @@ smbfs_main(void)
 	}
 
 	/* If no password was given, try the environment variable. */
-	if(args.Password == NULL)
+	if ( args.Password == NULL )
 	{
-		if(GetVar("smbfs_password",env_password,sizeof(env_password),0) > 0)
+		if ( GetVar ( "smbfs_password", env_password, sizeof ( env_password ), 0 ) > 0 )
 		{
-			SHOWMSG("using PASSWORD=... stored in 'smbfs_password' environment variable.");
+			SHOWMSG ( "using PASSWORD=... stored in 'smbfs_password' environment variable." );
 
 			args.Password = env_password;
 		}
 	}
 
 	/* If no protocol was given, try the environment variable. */
-	if(args.Protocol == NULL)
+	if ( args.Protocol == NULL )
 	{
-		if(GetVar("smbfs_protocol",env_protocol,sizeof(env_protocol),0) > 0)
+		if ( GetVar ( "smbfs_protocol", env_protocol, sizeof ( env_protocol ), 0 ) > 0 )
 		{
-			D(("using PROTOCOL='%s' stored in 'smbfs_protocol' environment variable.", env_protocol));
+			D ( ( "using PROTOCOL='%s' stored in 'smbfs_protocol' environment variable.", env_protocol ) );
 
 			args.Protocol = env_protocol;
 		}
 	}
 
 	/* Use the default if no user name is given. */
-	if(args.UserName == NULL)
+	if ( args.UserName == NULL )
 	{
 		args.UserName = guest_name;
 
-		D(("no user name given, using '%s' instead.", args.UserName));
+		D ( ( "no user name given, using '%s' instead.", args.UserName ) );
 	}
 
 	/* Change the case of the user name? */
-	if(args.ChangeUserNameCase == NULL)
+	if ( args.ChangeUserNameCase == NULL )
 		args.ChangeUserNameCase = "yes";
 
 	/* Change the case of the password? */
-	if(args.ChangePasswordCase == NULL && args.ChangeCase)
+	if ( args.ChangePasswordCase == NULL && args.ChangeCase )
 		args.ChangePasswordCase = "yes";
 
 	/* Disable the TCP delay? */
-	if(args.TCPDelay == NULL && args.TCPNoDelay)
+	if ( args.TCPDelay == NULL && args.TCPNoDelay )
 		args.TCPDelay = "no";
 
-	if(args.VolumeName != NULL)
+	if ( args.VolumeName != NULL )
 		args.AddVolume = "yes";
 
 	/* Where do we send error messages to if started from shell? */
-	if(WBStartup == NULL)
+	if ( WBStartup == NULL )
 	{
-		if(args.ErrorOutput != NULL && Stricmp(args.ErrorOutput,"stderr") == SAME)
+		if ( args.ErrorOutput != NULL && Stricmp ( args.ErrorOutput, "stderr" ) == SAME )
 			args.ErrorOutput = NULL;
 
-		if(args.ErrorOutput != NULL && Stricmp(args.ErrorOutput,"stdout") != SAME)
+		if ( args.ErrorOutput != NULL && Stricmp ( args.ErrorOutput, "stdout" ) != SAME )
 		{
-			report_error("'ERROROUTPUT' parameter must be either 'STDERR' or 'STDOUT'.");
+			report_error ( "'ERROROUTPUT' parameter must be either 'STDERR' or 'STDOUT'." );
 			goto out;
 		}
 
-		D(("using 'erroroutput=%s'.", (args.ErrorOutput != NULL) ? "stdout" : "stderr"));
+		D ( ( "using 'erroroutput=%s'.", ( args.ErrorOutput != NULL ) ? "stdout" : "stderr" ) );
 
 		ErrorOutput = args.ErrorOutput;
 	}
 
 	/* Restrict the command set which smbfs uses? */
-	if(args.Protocol == NULL)
+	if ( args.Protocol == NULL )
 	{
 		args.Protocol = "CORE";
 
-		D(("using 'protocol=%s'.", args.Protocol));
+		D ( ( "using 'protocol=%s'.", args.Protocol ) );
 	}
 
-	if(Stricmp(args.Protocol,"NT1") != SAME && Stricmp(args.Protocol,"CORE") != SAME)
+	if ( Stricmp ( args.Protocol, "NT1" ) != SAME && Stricmp ( args.Protocol, "CORE" ) != SAME )
 	{
-		report_error("'PROTOCOL' parameter must be either 'NT1' or 'CORE'.");
+		report_error ( "'PROTOCOL' parameter must be either 'NT1' or 'CORE'." );
 		goto out;
 	}
 
-	if(args.SessionSetup == NULL)
+	if ( args.SessionSetup == NULL )
 	{
 		args.SessionSetup = "DELAY";
 
-		D(("using 'sessionsetup=%s'.", args.SessionSetup));
+		D ( ( "using 'sessionsetup=%s'.", args.SessionSetup ) );
 	}
 
-	if(Stricmp(args.SessionSetup,"DELAY") != SAME && Stricmp(args.SessionSetup,"NODELAY") != SAME)
+	if ( Stricmp ( args.SessionSetup, "DELAY" ) != SAME && Stricmp ( args.SessionSetup, "NODELAY" ) != SAME )
 	{
-		report_error("'SESSIONSETUP' parameter must be either 'DELAY' or 'NODELAY'.");
+		report_error ( "'SESSIONSETUP' parameter must be either 'DELAY' or 'NODELAY'." );
 		goto out;
 	}
 
 	/* Disable Unicode support for path names, etc.? */
-	if(args.Unicode == NULL)
+	if ( args.Unicode == NULL )
 	{
 		args.Unicode = "ON";
 
-		D(("using 'unicode=%s'.", args.Unicode));
+		D ( ( "using 'unicode=%s'.", args.Unicode ) );
 	}
 
 	/* Is the Unicode parameter even valid? */
-	if(get_switch_status(args.Unicode,-1) == -1)
+	if ( get_switch_status ( args.Unicode, -1 ) == -1 )
 	{
-		report_error("'UNICODE' parameter must be either 'ON' or 'OFF'.");
+		report_error ( "'UNICODE' parameter must be either 'ON' or 'OFF'." );
 		goto out;
 	}
 
@@ -1647,308 +1635,286 @@ smbfs_main(void)
 	 * Unicode support and the built-in CP437 and CP850
 	 * translation.
 	 */
-	if (args.TranslationFile != NULL)
+	if ( args.TranslationFile != NULL )
 	{
 		args.CP437 = args.CP850 = FALSE;
-		args.Unicode = "off";
+		args.Unicode			= "off";
 	}
 	/* Unicode support disables the code-page based
 	 * translation.
 	 */
-	else if (get_switch_status(args.Unicode, FALSE))
+	else if ( get_switch_status ( args.Unicode, FALSE ) )
 	{
 		args.CP437 = args.CP850 = FALSE;
 	}
 	else
 	{
-		if(args.CP437 && args.CP850)
+		if ( args.CP437 && args.CP850 )
 		{
-			report_error("You can use either the 'CP437' or the 'CP850' parameters, but not both.");
+			report_error ( "You can use either the 'CP437' or the 'CP850' parameters, but not both." );
 			goto out;
 		}
 	}
 
 	/* Use one of the built-in code page translation tables? */
-	if (args.CP437)
+	if ( args.CP437 )
 	{
-		SHOWMSG("using code page 437 translation");
+		SHOWMSG ( "using code page 437 translation" );
 
-		memcpy(map_amiga_to_smb_name,unicode_to_cp437,sizeof(unicode_to_cp437));
-		memcpy(map_smb_to_amiga_name,cp437_to_unicode,sizeof(cp437_to_unicode));
+		memcpy ( map_amiga_to_smb_name, unicode_to_cp437, sizeof ( unicode_to_cp437 ) );
+		memcpy ( map_smb_to_amiga_name, cp437_to_unicode, sizeof ( cp437_to_unicode ) );
 
 		TranslateNames = TRUE;
 	}
-	else if (args.CP850)
+	else if ( args.CP850 )
 	{
-		SHOWMSG("using code page 850 translation");
+		SHOWMSG ( "using code page 850 translation" );
 
-		memcpy(map_amiga_to_smb_name,unicode_to_cp850,sizeof(unicode_to_cp850));
-		memcpy(map_smb_to_amiga_name,cp850_to_unicode,sizeof(cp850_to_unicode));
+		memcpy ( map_amiga_to_smb_name, unicode_to_cp850, sizeof ( unicode_to_cp850 ) );
+		memcpy ( map_smb_to_amiga_name, cp850_to_unicode, sizeof ( cp850_to_unicode ) );
 
 		TranslateNames = TRUE;
 	}
 
-	if(args.MaxNameLen != NULL)
+	if ( args.MaxNameLen != NULL )
 	{
-		MaxNameLen = (*args.MaxNameLen);
-		if(MaxNameLen <= 0)
+		MaxNameLen = ( *args.MaxNameLen );
+		if ( MaxNameLen <= 0 )
 		{
-			report_error("'MAXNAMELEN' parameter must be > 0.");
+			report_error ( "'MAXNAMELEN' parameter must be > 0." );
 			goto out;
 		}
 	}
 
-	if(args.CacheSize != NULL)
+	if ( args.CacheSize != NULL )
 	{
-		cache_size = (*args.CacheSize);
-		if(cache_size <= 0)
+		cache_size = ( *args.CacheSize );
+		if ( cache_size <= 0 )
 		{
-			report_error("'CACHESIZE' parameter must be > 0.");
+			report_error ( "'CACHESIZE' parameter must be > 0." );
 			goto out;
 		}
 	}
 
-	if(args.CacheTables != NULL)
+	if ( args.CacheTables != NULL )
 	{
-		cache_tables = (*args.CacheTables);
-		if(cache_tables <= 0)
+		cache_tables = ( *args.CacheTables );
+		if ( cache_tables <= 0 )
 		{
-			report_error("'CACHETABLES' parameter must be > 0.");
+			report_error ( "'CACHETABLES' parameter must be > 0." );
 			goto out;
 		}
 	}
 
-	if(args.MaxTransmit != NULL)
+	if ( args.MaxTransmit != NULL )
 	{
-		max_transmit = (*args.MaxTransmit);
-		if(max_transmit <= 0)
+		max_transmit = ( *args.MaxTransmit );
+		if ( max_transmit <= 0 )
 		{
-			report_error("'MAXTRANSMIT' parameter must be > 0.");
+			report_error ( "'MAXTRANSMIT' parameter must be > 0." );
 			goto out;
 		}
 	}
 
-	if(args.Timeout != NULL)
+	if ( args.Timeout != NULL )
 	{
-		timeout = (*args.Timeout);
-		if(timeout <= 0)
+		timeout = ( *args.Timeout );
+		if ( timeout <= 0 )
 		{
-			report_error("'TIMEOUT' parameter must be > 0.");
+			report_error ( "'TIMEOUT' parameter must be > 0." );
 			goto out;
 		}
 	}
 
-	if(args.WriteThreshold == NULL)
+	if ( args.WriteThreshold == NULL )
 		args.WriteThreshold = &smb_write_threshold;
 
-	D(("write threshold = %ld", (*args.WriteThreshold)));
+	D ( ( "write threshold = %ld", ( *args.WriteThreshold ) ) );
 
-	if(args.ReadThreshold == NULL)
+	if ( args.ReadThreshold == NULL )
 		args.ReadThreshold = &smb_read_threshold;
 
-	D(("read threshold = %ld", (*args.ReadThreshold)));
+	D ( ( "read threshold = %ld", ( *args.ReadThreshold ) ) );
 
-	D(("scatter gather = %s", get_switch_status(args.ScatterGather, FALSE) ? "enabled" : "disabled"));
+	D ( ( "scatter gather = %s", get_switch_status ( args.ScatterGather, FALSE ) ? "enabled" : "disabled" ) );
 
-	D(("tcp delay = %s", get_switch_status(args.TCPDelay, FALSE) ? "enabled" : "disabled"));
+	D ( ( "tcp delay = %s", get_switch_status ( args.TCPDelay, FALSE ) ? "enabled" : "disabled" ) );
 
-	if(args.SocketReceiveBuf == NULL)
+	if ( args.SocketReceiveBuf == NULL )
 		args.SocketReceiveBuf = &socket_receive_buffer;
 
-	D(("socket receive buffer size = %ld", (*args.SocketReceiveBuf)));
+	D ( ( "socket receive buffer size = %ld", ( *args.SocketReceiveBuf ) ) );
 
-	if(args.SocketSendBuf == NULL)
+	if ( args.SocketSendBuf == NULL )
 		args.SocketSendBuf = &socket_send_buffer;
 
-	D(("socket send buffer size = %ld", (*args.SocketSendBuf)));
+	D ( ( "socket send buffer size = %ld", ( *args.SocketSendBuf ) ) );
 
-	DisableExAll = (BOOL)(args.DisableExAll != 0);
-	CaseSensitive = (BOOL)(args.CaseSensitive != 0);
-	OmitHidden = (BOOL)(args.OmitHidden != 0);
+	DisableExAll  = (BOOL)( args.DisableExAll != 0 );
+	CaseSensitive = (BOOL)( args.CaseSensitive != 0 );
+	OmitHidden	  = (BOOL)( args.OmitHidden != 0 );
 
-	D(("disable exall = %s", DisableExAll ? "yes": "no"));
-	D(("case sensitive = %s", CaseSensitive ? "yes": "no"));
-	D(("omit hidden = %s", OmitHidden ? "yes": "no"));
-	D(("raise priority = %s", args.RaisePriority ? "yes": "no"));
-	D(("read only = %s", args.ReadOnly ? "yes": "no"));
-	D(("quiet = %s", args.Quiet ? "yes": "no"));
+	D ( ( "disable exall = %s", DisableExAll ? "yes" : "no" ) );
+	D ( ( "case sensitive = %s", CaseSensitive ? "yes" : "no" ) );
+	D ( ( "omit hidden = %s", OmitHidden ? "yes" : "no" ) );
+	D ( ( "raise priority = %s", args.RaisePriority ? "yes" : "no" ) );
+	D ( ( "read only = %s", args.ReadOnly ? "yes" : "no" ) );
+	D ( ( "quiet = %s", args.Quiet ? "yes" : "no" ) );
 
-	/* Enable SMB packet decoding, but only if not started from Workbench. */
-	#if defined(DUMP_SMB)
+/* Enable SMB packet decoding, but only if not started from Workbench. */
+#if defined( DUMP_SMB )
 	{
-		LONG dump_smb_level = 0;
+		S32 dump_smb_level = 0;
 
-		if(args.DumpSMBLevel != NULL)
-			dump_smb_level = (*args.DumpSMBLevel);
+		if ( args.DumpSMBLevel != NULL )
+			dump_smb_level = ( *args.DumpSMBLevel );
 
-		if(args.DumpSMB && WBStartup == NULL)
-			control_smb_dump(TRUE, dump_smb_level, (const char *)args.DumpSMBFile);
+		if ( args.DumpSMB && WBStartup == NULL )
+			control_smb_dump ( TRUE, dump_smb_level, (CONST_STR)args.DumpSMBFile );
 	}
-	#else
+#else
 	{
-		if(WBStartup == NULL && (args.DumpSMBLevel != NULL || args.DumpSMB))
-			report_error("This version of smbfs cannot create SMB debug output.");
+		if ( WBStartup == NULL && ( args.DumpSMBLevel != NULL || args.DumpSMB ) )
+			report_error ( "This version of smbfs cannot create SMB debug output." );
 	}
-	#endif /* DUMP_SMB */
+#endif /* DUMP_SMB */
 
-	D(("service = '%s'.", args.Service));
-	D(("work group = '%s'.", args.Workgroup));
-	D(("user name = '%s'.", args.UserName));
+	D ( ( "service = '%s'.", args.Service ) );
+	D ( ( "work group = '%s'.", args.Workgroup ) );
+	D ( ( "user name = '%s'.", args.UserName ) );
 
-	D(("change user name case = %s", get_switch_status(args.ChangeUserNameCase, TRUE) ? "yes" : "no"));
+	D ( ( "change user name case = %s", get_switch_status ( args.ChangeUserNameCase, TRUE ) ? "yes" : "no" ) );
 
-	if(args.Password != NULL)
-		SHOWMSG("password = ...");
+	if ( args.Password != NULL )
+		SHOWMSG ( "password = ..." );
 	else
-		SHOWMSG("password = empty");
+		SHOWMSG ( "password = empty" );
 
-	D(("change password case = %s", get_switch_status(args.ChangePasswordCase, FALSE) ? "yes" : "no"));
-	D(("unicode = '%s'", args.Unicode));
-	D(("protocol = '%s'", args.Protocol));
-	D(("netbios transport = '%s'", args.NetBIOSTransport ? "yes" : "no"));
-	D(("session setup = '%s'", args.SessionSetup));
+	D ( ( "change password case = %s", get_switch_status ( args.ChangePasswordCase, FALSE ) ? "yes" : "no" ) );
+	D ( ( "unicode = '%s'", args.Unicode ) );
+	D ( ( "protocol = '%s'", args.Protocol ) );
+	D ( ( "netbios transport = '%s'", args.NetBIOSTransport ? "yes" : "no" ) );
+	D ( ( "session setup = '%s'", args.SessionSetup ) );
 
-	if(args.ClientName != NULL)
-		D(("client name = '%s'.", args.ClientName));
+	if ( args.ClientName != NULL )
+		D ( ( "client name = '%s'.", args.ClientName ) );
 	else
-		D(("client name = NULL."));
+		D ( ( "client name = NULL." ) );
 
-	if(args.ServerName != NULL)
-		D(("server name = '%s'.", args.ServerName));
+	if ( args.ServerName != NULL )
+		D ( ( "server name = '%s'.", args.ServerName ) );
 	else
-		D(("server name = NULL."));
+		D ( ( "server name = NULL." ) );
 
-	if(args.TimeZoneOffset != NULL)
-		D(("time zone offset = %ld.", (*args.TimeZoneOffset)));
+	if ( args.TimeZoneOffset != NULL )
+		D ( ( "time zone offset = %ld.", ( *args.TimeZoneOffset ) ) );
 	else
-		D(("time zone offset = NULL"));
+		D ( ( "time zone offset = NULL" ) );
 
-	if(args.DSTOffset != NULL)
-		D(("dst offset = %ld.", (*args.DSTOffset)));
+	if ( args.DSTOffset != NULL )
+		D ( ( "dst offset = %ld.", ( *args.DSTOffset ) ) );
 	else
-		D(("dst offset = NULL"));
+		D ( ( "dst offset = NULL" ) );
 
-	D(("write behind = %s", args.WriteBehind ? "yes" : "no"));
+	D ( ( "write behind = %s", args.WriteBehind ? "yes" : "no" ) );
 
-	if(args.DeviceName != NULL)
-		D(("device name = '%s'.", args.DeviceName));
+	if ( args.DeviceName != NULL )
+		D ( ( "device name = '%s'.", args.DeviceName ) );
 	else
-		D(("device name = NULL."));
+		D ( ( "device name = NULL." ) );
 
-	if(args.VolumeName != NULL)
-		D(("volume name = '%s'.", args.VolumeName));
+	if ( args.VolumeName != NULL )
+		D ( ( "volume name = '%s'.", args.VolumeName ) );
 	else
-		D(("volume name = NULL."));
+		D ( ( "volume name = NULL." ) );
 
-	D(("add volume = %s", args.AddVolume));
+	D ( ( "add volume = %s", args.AddVolume ) );
 
-	if(args.TranslationFile != NULL)
-		D(("translation file = '%s'.", args.TranslationFile));
+	if ( args.TranslationFile != NULL )
+		D ( ( "translation file = '%s'.", args.TranslationFile ) );
 	else
-		D(("translation file = NULL."));
+		D ( ( "translation file = NULL." ) );
 
-	D(("use cp437 = %s.", args.CP437 ? "yes" : "no"));
+	D ( ( "use cp437 = %s.", args.CP437 ? "yes" : "no" ) );
 
-	D(("use cp850 = %s.", args.CP850 ? "yes" : "no"));
+	D ( ( "use cp850 = %s.", args.CP850 ? "yes" : "no" ) );
 
-	D(("max name length = %ld.", MaxNameLen));
-	D(("cache size = %ld.", cache_size));
-	D(("cache tables = %ld.", cache_tables));
-	D(("max transmit = %ld.", max_transmit));
-	D(("timeout = %ld.", timeout));
+	D ( ( "max name length = %ld.", MaxNameLen ) );
+	D ( ( "cache size = %ld.", cache_size ) );
+	D ( ( "cache tables = %ld.", cache_tables ) );
+	D ( ( "max transmit = %ld.", max_transmit ) );
+	D ( ( "timeout = %ld.", timeout ) );
 
-	if(setup(
-		FilePart(program_name),
-		args.Service,
-		args.Workgroup,
-		args.UserName,
-		args.Password,
-		get_switch_status(args.ChangeUserNameCase, TRUE),
-		get_switch_status(args.ChangePasswordCase, FALSE),
-		args.ClientName,
-		args.ServerName,
-		cache_size,
-		cache_tables,
-		max_transmit,
-		timeout,
-		args.TimeZoneOffset,
-		args.DSTOffset,
-		!args.NetBIOSTransport,	/* Use raw SMB transport instead of NetBIOS transport? */
-		Stricmp(args.Unicode,"OFF") != SAME,
-		Stricmp(args.Protocol,"CORE") == SAME,
-		Stricmp(args.SessionSetup,"DELAY") == SAME,
-		args.WriteBehind,
-		(*args.WriteThreshold),
-		(*args.ReadThreshold),
-		get_switch_status(args.ScatterGather, FALSE),
-		get_switch_status(args.TCPDelay, FALSE),
-		(*args.SocketReceiveBuf),
-		(*args.SocketSendBuf),
-		args.DeviceName,
-		args.VolumeName,
-		get_switch_status(args.AddVolume, TRUE),
-		args.TranslationFile))
+	if ( setup ( FilePart ( program_name ), args.Service, args.Workgroup, args.UserName, args.Password,
+				 get_switch_status ( args.ChangeUserNameCase, TRUE ), get_switch_status ( args.ChangePasswordCase, FALSE ),
+				 args.ClientName, args.ServerName, cache_size, cache_tables, max_transmit, timeout, args.TimeZoneOffset,
+				 args.DSTOffset, ! args.NetBIOSTransport, /* Use raw SMB transport instead of NetBIOS transport? */
+				 Stricmp ( args.Unicode, "OFF" ) != SAME, Stricmp ( args.Protocol, "CORE" ) == SAME,
+				 Stricmp ( args.SessionSetup, "DELAY" ) == SAME, args.WriteBehind, ( *args.WriteThreshold ),
+				 ( *args.ReadThreshold ), get_switch_status ( args.ScatterGather, FALSE ),
+				 get_switch_status ( args.TCPDelay, FALSE ), ( *args.SocketReceiveBuf ), ( *args.SocketSendBuf ),
+				 args.DeviceName, args.VolumeName, get_switch_status ( args.AddVolume, TRUE ), args.TranslationFile ) )
 	{
 		char setenv_name[40];
 
-		Quiet = args.Quiet;
+		Quiet	 = args.Quiet;
 		ReadOnly = args.ReadOnly;
 
-		if(Locale != NULL)
-			SHOWVALUE(Locale->loc_GMTOffset);
+		if ( Locale != NULL )
+			SHOWVALUE ( Locale->loc_GMTOffset );
 
 		/* This is where the CLI process number identifying
 		 * this smbfs instance goes.
 		 */
-		memset(setenv_name,0,sizeof(setenv_name));
+		memset ( setenv_name, 0, sizeof ( setenv_name ) );
 
 		/* Store the CLI process number of this smbfs
 		 * instance in an environment variable?
 		 */
-		if(Cli() != NULL && args.SetEnv)
+		if ( Cli () != NULL && args.SetEnv )
 		{
-			const struct Process * this_process = (struct Process *)FindTask(NULL);
-			LONG which_cli = -1;
-			LONG max_cli;
-			LONG i;
+			const struct Process * this_process = (struct Process *)FindTask ( NULL );
+			S32					   which_cli	= -1;
+			S32					   max_cli;
+			S32					   i;
 
 			/* Which CLI process number does this process use? */
-			Forbid();
+			Forbid ();
 
-			max_cli = MaxCli();
+			max_cli = MaxCli ();
 
-			for(i = 1 ; i <= max_cli ; i++)
+			for ( i = 1; i <= max_cli; i++ )
 			{
-				if(FindCliProc(i) == this_process)
+				if ( FindCliProc ( i ) == this_process )
 				{
 					which_cli = i;
 					break;
 				}
 			}
 
-			Permit();
+			Permit ();
 
-			if(which_cli > 0)
+			if ( which_cli > 0 )
 			{
 				char number[20];
-				int i, len;
+				S32	 i, len;
 
-				LocalSNPrintf(number, sizeof(number),"%ld\n",which_cli);
+				LocalSNPrintf ( number, sizeof ( number ), "%ld\n", which_cli );
 
-				LocalSNPrintf(setenv_name, sizeof(setenv_name),"smbfs-process/%b",DeviceNode->dol_Name);
+				LocalSNPrintf ( setenv_name, sizeof ( setenv_name ), "smbfs-process/%b", DeviceNode->dol_Name );
 
-				for(i = 0, len = strlen(setenv_name) ; i < len ; i++)
-					setenv_name[i] = ToLower(setenv_name[i]);
+				for ( i = 0, len = strlen ( setenv_name ); i < len; i++ )
+					setenv_name[i] = ToLower ( setenv_name[i] );
 
-				SetVar(setenv_name,number,-1,GVF_GLOBAL_ONLY);
+				SetVar ( setenv_name, number, -1, GVF_GLOBAL_ONLY );
 			}
 		}
 
-		file_system_handler(args.RaisePriority, args.VolumeName, args.Service);
+		file_system_handler ( args.RaisePriority, args.VolumeName, args.Service );
 
 		/* Clean up after the environment variable... */
-		if(setenv_name[0] != '\0')
-			DeleteVar(setenv_name,GVF_GLOBAL_ONLY);
+		if ( setenv_name[0] != '\0' )
+			DeleteVar ( setenv_name, GVF_GLOBAL_ONLY );
 
 		result = RETURN_WARN;
 	}
@@ -1957,40 +1923,40 @@ smbfs_main(void)
 		result = RETURN_ERROR;
 	}
 
- out:
+out:
 
-	#if DEBUG
+#if DEBUG
 	{
-		D(("total amount of memory allocated = %lu", total_memory_allocated));
-		D(("maximum amount of memory allocated = %lu", max_memory_allocated));
+		D ( ( "total amount of memory allocated = %lu", total_memory_allocated ) );
+		D ( ( "maximum amount of memory allocated = %lu", max_memory_allocated ) );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
-	#if defined(DUMP_SMB)
+#if defined( DUMP_SMB )
 	{
-		if(args.DumpSMB && WBStartup == NULL)
-			control_smb_dump(FALSE, 0, NULL);
+		if ( args.DumpSMB && WBStartup == NULL )
+			control_smb_dump ( FALSE, 0, NULL );
 	}
-	#endif /* DUMP_SMB */
+#endif /* DUMP_SMB */
 
-	cleanup();
+	cleanup ();
 
-	if(close_debug_file && debug_file != ZERO)
+	if ( close_debug_file && debug_file != ZERO )
 	{
-		SETDEBUGFILE(ZERO);
+		SETDEBUGFILE ( ZERO );
 
-		SETDEBUGLEVEL(0);
+		SETDEBUGLEVEL ( 0 );
 
-		Close(debug_file);
+		Close ( debug_file );
 	}
 
-	if(MemoryPool != NULL)
+	if ( MemoryPool != NULL )
 	{
-		DeletePool(MemoryPool);
+		FreeSysObject ( ASOT_MEMPOOL, MemoryPool );
 		MemoryPool = NULL;
 	}
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -2001,30 +1967,30 @@ smbfs_main(void)
  * is not always usable, depending upon which AmigaOS header file set
  * you are using.
  */
-static LONG VARARGS68K
-LocalFPrintf(BPTR output, const TEXT * format, ...)
+static S32 VARARGS68K
+LocalFPrintf ( BPTR output, CONST_STR format, ... )
 {
 	va_list args;
-	LONG result;
+	S32		result;
 
-	if(output == ZERO)
-		output = Output();
+	if ( output == ZERO )
+		output = Output ();
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		va_startlinear(args,format);
-		result = VFPrintf(output, format, va_getlinearva(args,APTR));
-		va_end(args);
+		va_startlinear ( args, format );
+		result = VFPrintf ( output, format, va_getlinearva ( args, PTR ) );
+		va_end ( args );
 	}
-	#else
+#else
 	{
-		va_start(args,format);
-		result = VFPrintf(output, format, args);
-		va_end(args);
+		va_start ( args, format );
+		result = VFPrintf ( output, format, args );
+		va_end ( args );
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -2033,46 +1999,47 @@ LocalFPrintf(BPTR output, const TEXT * format, ...)
  * that may have been generated by the TCP/IP stack, or by
  * the SMB POSIX error conversion code.
  */
-STRPTR
-posix_strerror(int error)
+STR
+posix_strerror ( S32 error )
 {
-	STRPTR result;
+	STR result;
 
 	/* Is this one of our own error codes? */
-	if(error >= error_end_of_file)
+	if ( error >= error_end_of_file )
 	{
-		static const struct { int code; const char * message; } messages[] =
+		static const struct
 		{
-			{ error_end_of_file,					"end of file" },
-			{ error_invalid_netbios_session,		"invalid NetBIOS session" },
-			{ error_message_exceeds_buffer_size,	"message exceeds buffer size" },
-			{ error_invalid_buffer_format,			"invalid buffer format" },
-			{ error_data_exceeds_buffer_size,		"data exceeds buffer size" },
-			{ error_invalid_parameter_size,			"invalid parameter size" },
-			{ error_check_smb_error,				"check SMB error class and code" },
-			{ error_server_setup_incomplete,		"server setup incomplete" },
-			{ error_server_connection_invalid,		"server connection invalid" },
-			{ error_smb_message_signature_missing,	"SMB message signature missing" },
-			{ error_smb_message_too_short,			"SMB message too short" },
-			{ error_smb_message_invalid_command,	"SMB message invalid command" },
-			{ error_smb_message_invalid_word_count,	"SMB message invalid word count" },
-			{ error_smb_message_invalid_byte_count,	"SMB message invalid byte count" },
-			{ error_looping_in_find_next,			"looping in find_next" },
-			{ error_invalid_directory_size,			"invalid directory size" },
-			{ error_session_request_failed,			"session request failed" },
-			{ error_unsupported_dialect,			"unsupported dialect" },
-			{ -1, NULL }
-		};
+			S32		  code;
+			CONST_STR message;
+		} messages[] = { { error_end_of_file, "end of file" },
+						 { error_invalid_netbios_session, "invalid NetBIOS session" },
+						 { error_message_exceeds_buffer_size, "message exceeds buffer size" },
+						 { error_invalid_buffer_format, "invalid buffer format" },
+						 { error_data_exceeds_buffer_size, "data exceeds buffer size" },
+						 { error_invalid_parameter_size, "invalid parameter size" },
+						 { error_check_smb_error, "check SMB error class and code" },
+						 { error_server_setup_incomplete, "server setup incomplete" },
+						 { error_server_connection_invalid, "server connection invalid" },
+						 { error_smb_message_signature_missing, "SMB message signature missing" },
+						 { error_smb_message_too_short, "SMB message too short" },
+						 { error_smb_message_invalid_command, "SMB message invalid command" },
+						 { error_smb_message_invalid_word_count, "SMB message invalid word count" },
+						 { error_smb_message_invalid_byte_count, "SMB message invalid byte count" },
+						 { error_looping_in_find_next, "looping in find_next" },
+						 { error_invalid_directory_size, "invalid directory size" },
+						 { error_session_request_failed, "session request failed" },
+						 { error_unsupported_dialect, "unsupported dialect" },
+						 { -1, NULL } };
 
-		int i;
+		S32 i;
 
 		result = "";
 
-		for(i = 0 ; messages[i].code != -1 ; i++)
+		for ( i = 0; messages[i].code != -1; i++ )
 		{
-			if(messages[i].code == error)
+			if ( messages[i].code == error )
 			{
-				result = (STRPTR)messages[i].message;
+				result = (STR)messages[i].message;
 				break;
 			}
 		}
@@ -2081,44 +2048,44 @@ posix_strerror(int error)
 	{
 		struct TagItem tags[2];
 
-		tags[0].ti_Tag	= SBTM_GETVAL(SBTC_ERRNOSTRPTR);
-		tags[0].ti_Data	= error;
+		tags[0].ti_Tag	= SBTM_GETVAL ( SBTC_ERRNOSTRPTR );
+		tags[0].ti_Data = error;
 		tags[1].ti_Tag	= TAG_END;
 
-		PROFILE_OFF();
+		PROFILE_OFF ();
 
-		SocketBaseTagList(tags);
+		SocketBaseTagList ( tags );
 
-		PROFILE_ON();
+		PROFILE_ON ();
 
-		result = (STRPTR)tags[0].ti_Data;
+		result = (STR)tags[0].ti_Data;
 	}
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
 
 /* Return the descriptive text associated with a host lookup failure code. */
-STRPTR
-host_strerror(int error)
+STR
+host_strerror ( S32 error )
 {
 	struct TagItem tags[2];
-	STRPTR result;
+	STR			   result;
 
-	tags[0].ti_Tag	= SBTM_GETVAL(SBTC_HERRNOSTRPTR);
-	tags[0].ti_Data	= error;
+	tags[0].ti_Tag	= SBTM_GETVAL ( SBTC_HERRNOSTRPTR );
+	tags[0].ti_Data = error;
 	tags[1].ti_Tag	= TAG_END;
 
-	PROFILE_OFF();
+	PROFILE_OFF ();
 
-	SocketBaseTagList(tags);
+	SocketBaseTagList ( tags );
 
-	PROFILE_ON();
+	PROFILE_ON ();
 
-	result = (STRPTR)tags[0].ti_Data;
+	result = (STR)tags[0].ti_Data;
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -2129,29 +2096,29 @@ host_strerror(int error)
  * routine is called whenever two SMB file names are
  * to be compared.
  */
-LONG
-compare_names(const TEXT * a,const TEXT * b)
+S32
+compare_names ( CONST_STR a, CONST_STR b )
 {
-	LONG result;
+	S32 result;
 
-	if(CaseSensitive)
-		result = strcmp(a,b);
+	if ( CaseSensitive )
+		result = strcmp ( a, b );
 	else
-		result = Stricmp(a,b);
+		result = Stricmp ( a, b );
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
 
 /* Translate a string into all upper case characters. */
 void
-string_toupper(STRPTR s)
+string_toupper ( STR s )
 {
-	TEXT c;
+	char c;
 
-	while((c = (*s)) != '\0')
-		(*s++) = ToUpper(c);
+	while ( ( c = ( *s ) ) != '\0' )
+		( *s++ ) = ToUpper ( c );
 }
 
 /****************************************************************************/
@@ -2163,15 +2130,15 @@ string_toupper(STRPTR s)
  * will do nothing.
  */
 static void
-display_error_message_list(void)
+display_error_message_list ( void )
 {
-	if(WBStartup != NULL)
+	if ( WBStartup != NULL )
 	{
 		struct MinNode * last = NULL;
 		struct MinNode * mn;
-		TEXT * message = NULL;
-		const TEXT * str;
-		int size;
+		STR				 message = NULL;
+		CONST_STR		 str;
+		S32				 size;
 
 		/* Determine how much memory will have to be
 		 * allocated to hold all the accumulated
@@ -2179,107 +2146,103 @@ display_error_message_list(void)
 		 */
 		size = 0;
 
-		for(mn = ErrorList.mlh_Head ;
-		    mn->mln_Succ != NULL ;
-		    mn = mn->mln_Succ)
+		for ( mn = ErrorList.mlh_Head; mn->mln_Succ != NULL; mn = mn->mln_Succ )
 		{
 			last = mn;
 
-			str = (TEXT *)(mn + 1);
+			str = (STR)( mn + 1 );
 
-			size += strlen(str)+1;
+			size += strlen ( str ) + 1;
 		}
 
 		/* Allocate the memory for the messages, then
 		 * copy them there.
 		 */
-		if(size > 0)
+		if ( size > 0 )
 		{
-			message = AllocVec(size,MEMF_ANY);
-			if(message != NULL)
+			message = AllocVecTags ( size, AVT_Type, MEMF_SHARED, TAG_END );
+			if ( message != NULL )
 			{
-				int message_len;
-				int len;
+				S32 message_len;
+				S32 len;
 
 				message_len = 0;
 
-				for(mn = ErrorList.mlh_Head ;
-				    mn->mln_Succ != NULL ;
-				    mn = mn->mln_Succ)
+				for ( mn = ErrorList.mlh_Head; mn->mln_Succ != NULL; mn = mn->mln_Succ )
 				{
-					str = (TEXT *)(mn + 1);
-					len = strlen(str);
+					str = (STR)( mn + 1 );
+					len = strlen ( str );
 
-					memcpy(&message[message_len], str, len);
+					memcpy ( &message[message_len], str, len );
 					message_len += len;
 
-					if(mn != last)
+					if ( mn != last )
 						message[message_len++] = '\n';
 				}
 
-				ASSERT( message_len < size );
+				ASSERT ( message_len < size );
 
 				message[message_len] = '\0';
 			}
 		}
 
 		/* Purge the list. */
-		while((mn = (struct MinNode *)RemHead((struct List *)&ErrorList)) != NULL)
-			FreeVec(mn);
+		while ( ( mn = (struct MinNode *)RemHead ( (struct List *)&ErrorList ) ) != NULL )
+			FreeVec ( mn );
 
 		/* Display the error messages. */
-		if(message != NULL)
+		if ( message != NULL )
 		{
-			IntuitionBase = OpenLibrary("intuition.library",37);
+			IntuitionBase = OpenLibrary ( "intuition.library", 37 );
 
-			#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 			{
-				if(IntuitionBase != NULL)
+				if ( IntuitionBase != NULL )
 				{
-					IIntuition = (struct IntuitionIFace *)GetInterface(IntuitionBase, "main", 1, 0);
-					if(IIntuition == NULL)
+					IIntuition = (struct IntuitionIFace *)GetInterface ( IntuitionBase, "main", 1, 0 );
+					if ( IIntuition == NULL )
 					{
-						CloseLibrary(IntuitionBase);
+						CloseLibrary ( IntuitionBase );
 						IntuitionBase = NULL;
 					}
 				}
 			}
-			#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-			if(IntuitionBase != NULL)
+			if ( IntuitionBase != NULL )
 			{
 				struct EasyStruct es;
-				STRPTR title;
+				STR				  title;
 
-				memset(&es,0,sizeof(es));
+				memset ( &es, 0, sizeof ( es ) );
 
-				if(NewProgramName != NULL)
+				if ( NewProgramName != NULL )
 					title = NewProgramName;
 				else
 					title = WBStartup->sm_ArgList[0].wa_Name;
 
-				es.es_StructSize	= sizeof(es);
-				es.es_Title			= title;
-				es.es_TextFormat	= message;
-				es.es_GadgetFormat	= "OK";
+				es.es_StructSize   = sizeof ( es );
+				es.es_Title		   = title;
+				es.es_TextFormat   = message;
+				es.es_GadgetFormat = "OK";
 
-				EasyRequestArgs(NULL,&es,NULL,NULL);
+				EasyRequestArgs ( NULL, &es, NULL, NULL );
 			}
 
-			FreeVec(message);
+			FreeVec ( message );
 		}
 
-		#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 		{
-			if(IIntuition != NULL)
+			if ( IIntuition != NULL )
 			{
-				DropInterface((struct Interface *)IIntuition);
+				DropInterface ( (struct Interface *)IIntuition );
 				IIntuition = NULL;
 			}
 		}
-		#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-		CloseLibrary(IntuitionBase);
+		CloseLibrary ( IntuitionBase );
 		IntuitionBase = NULL;
 	}
 }
@@ -2289,23 +2252,23 @@ display_error_message_list(void)
  * necessary.
  */
 static void
-add_error_message(const TEXT * fmt,APTR args)
+add_error_message ( CONST_STR fmt, PTR args )
 {
-	int size;
+	S32 size;
 
-	size = CVSPrintf(fmt,args);
-	if(size > 0)
+	size = CVSPrintf ( fmt, args );
+	if ( size > 0 )
 	{
 		struct MinNode * mn;
 
-		mn = AllocVec(sizeof(*mn) + size,MEMF_ANY|MEMF_PUBLIC);
-		if(mn != NULL)
+		mn = AllocVecTags ( sizeof ( *mn ) + size, AVT_Type, MEMF_SHARED, TAG_END );
+		if ( mn != NULL )
 		{
-			STRPTR msg = (STRPTR)(mn + 1);
+			STR msg = (STR)( mn + 1 );
 
-			LocalVSNPrintf(msg,size,fmt,args);
+			LocalVSNPrintf ( msg, size, fmt, args );
 
-			AddTail((struct List *)&ErrorList,(struct Node *)mn);
+			AddTail ( (struct List *)&ErrorList, (struct Node *)mn );
 		}
 	}
 }
@@ -2316,9 +2279,9 @@ add_error_message(const TEXT * fmt,APTR args)
  * from Shell, error messages will be accumulated for later display.
  */
 void VARARGS68K
-report_error(const TEXT * fmt,...)
+report_error ( CONST_STR fmt, ... )
 {
-	if(NOT Quiet)
+	if ( NOT Quiet )
 	{
 		va_list args;
 
@@ -2326,41 +2289,41 @@ report_error(const TEXT * fmt,...)
 		 * error messages will be collected for later
 		 * display.
 		 */
-		if(WBStartup != NULL)
+		if ( WBStartup != NULL )
 		{
-			#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 			{
-				va_startlinear(args,fmt);
-				add_error_message(fmt,va_getlinearva(args,APTR));
-				va_end(args);
+				va_startlinear ( args, fmt );
+				add_error_message ( fmt, va_getlinearva ( args, PTR ) );
+				va_end ( args );
 			}
-			#else
+#else
 			{
-				va_start(args,fmt);
-				add_error_message(fmt,args);
-				va_end(args);
+				va_start ( args, fmt );
+				add_error_message ( fmt, args );
+				va_end ( args );
 			}
-			#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 		}
 		else
 		{
-			struct Process * this_process = (struct Process *)FindTask(NULL);
-			TEXT program_name[MAX_FILENAME_LEN+1];
-			BOOL close_output = FALSE;
-			BPTR output;
+			struct Process * this_process = (struct Process *)FindTask ( NULL );
+			char			 program_name[MAX_FILENAME_LEN + 1];
+			BOOL			 close_output = FALSE;
+			BPTR			 output;
 
-			GetProgramName(program_name,sizeof(program_name));
+			GetProgramName ( program_name, sizeof ( program_name ) );
 
 			/* Print the error message on the standard error output
 			 * stream?
 			 */
-			if(ErrorOutput == NULL)
+			if ( ErrorOutput == NULL )
 			{
 				/* Do we have a valid error output stream? This
 				 * likely won't work with the V36-V40 shell, but
 				 * we check this anyway.
 				 */
-				if(this_process->pr_CES != ZERO)
+				if ( this_process->pr_CES != ZERO )
 				{
 					output = this_process->pr_CES;
 				}
@@ -2370,48 +2333,48 @@ report_error(const TEXT * fmt,...)
 				else
 				{
 					/* Can we write straight to the output window? */
-					output = Open("CONSOLE:", MODE_NEWFILE);
-					if(output != ZERO)
+					output = Open ( "CONSOLE:", MODE_NEWFILE );
+					if ( output != ZERO )
 					{
-						SetVBuf(output, NULL, BUF_LINE, 512);
+						SetFileHandleAttrTags ( output, FH_BufferMode, BUF_LINE, FH_BufferSize, 512, TAG_END );
 
 						close_output = TRUE;
 					}
 					/* Fall back to using the standard output stream. */
 					else
 					{
-						output = Output();
+						output = Output ();
 					}
 				}
 			}
 			/* No, we use the standard output stream. */
 			else
 			{
-				output = Output();
+				output = Output ();
 			}
 
-			if(output != ZERO)
+			if ( output != ZERO )
 			{
-				LocalFPrintf(output, "%s: ",FilePart(program_name));
+				LocalFPrintf ( output, "%s: ", FilePart ( program_name ) );
 
-				#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 				{
-					va_startlinear(args,fmt);
-					VFPrintf(output, fmt, va_getlinearva(args,APTR));
-					va_end(args);
+					va_startlinear ( args, fmt );
+					VFPrintf ( output, fmt, va_getlinearva ( args, PTR ) );
+					va_end ( args );
 				}
-				#else
+#else
 				{
-					va_start(args,fmt);
-					VFPrintf(output,fmt,args);
-					va_end(args);
+					va_start ( args, fmt );
+					VFPrintf ( output, fmt, args );
+					va_end ( args );
 				}
-				#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-				LocalFPrintf(output, "\n");
+				LocalFPrintf ( output, "\n" );
 
-				if(close_output)
-					Close(output);
+				if ( close_output )
+					Close ( output );
 			}
 		}
 	}
@@ -2421,154 +2384,147 @@ report_error(const TEXT * fmt,...)
 
 /* Release memory allocated from the global pool. */
 void
-free_memory(APTR address)
+free_memory ( PTR address )
 {
-	if(address != NULL)
+	if ( address != NULL )
 	{
-		ULONG * mem = address;
-		ULONG size = mem[-1];
+		U32 * mem  = address;
+		U32	  size = mem[-1];
 
-		#if DEBUG
+#if DEBUG
 		{
 			total_memory_allocated -= size;
 
-			if(GETDEBUGLEVEL() > 0)
+			if ( GETDEBUGLEVEL () > 0 )
 			{
-				ASSERT( size >= sizeof(*mem) );
+				ASSERT ( size >= sizeof ( *mem ) );
 
-				memset(address,0xA3,size - sizeof(*mem));
+				memset ( address, 0xA3, size - sizeof ( *mem ) );
 			}
 		}
-		#endif /* DEBUG */
+#endif /* DEBUG */
 
-		FreePooled(MemoryPool,&mem[-1],size);
+		FreePooled ( MemoryPool, &mem[-1], size );
 	}
 }
 
 /* Allocate memory from the global pool. */
-APTR
-allocate_memory(LONG size)
+PTR
+allocate_memory ( S32 size )
 {
-	APTR result = NULL;
+	PTR result = NULL;
 
-	if(size > 0)
+	if ( size > 0 )
 	{
-		ULONG * mem;
+		U32 * mem;
 
-		size = sizeof(*mem) + ((size + 7) & ~7UL);
+		size = sizeof ( *mem ) + ( ( size + 7 ) & ~7UL );
 
-		mem = AllocPooled(MemoryPool,size);
-		if(mem != NULL)
+		mem = AllocPooled ( MemoryPool, size );
+		if ( mem != NULL )
 		{
-			(*mem++) = size;
+			( *mem++ ) = size;
 
-			#if DEBUG
+#if DEBUG
 			{
-				if(GETDEBUGLEVEL() > 0)
+				if ( GETDEBUGLEVEL () > 0 )
 				{
-					ASSERT( mem[-1] >= sizeof(*mem) );
+					ASSERT ( mem[-1] >= sizeof ( *mem ) );
 
-					memset(mem,0xA5,mem[-1] - sizeof(*mem));
+					memset ( mem, 0xA5, mem[-1] - sizeof ( *mem ) );
 				}
 
 				total_memory_allocated += size;
-				if(max_memory_allocated < total_memory_allocated)
+				if ( max_memory_allocated < total_memory_allocated )
 					max_memory_allocated = total_memory_allocated;
 			}
-			#endif /* DEBUG */
+#endif /* DEBUG */
 
 			result = mem;
 		}
 	}
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
 
-APTR
-allocate_cleared_memory(LONG count, LONG record_size)
+PTR
+allocate_cleared_memory ( S32 count, S32 record_size )
 {
-	APTR result = NULL;
-	LONG size;
+	PTR result = NULL;
+	S32 size;
 
 	size = count * record_size;
 
-	if(size > 0)
+	if ( size > 0 )
 	{
-		ULONG * mem;
+		U32 * mem;
 
-		size = sizeof(*mem) + ((size + 7) & ~7UL);
+		size = sizeof ( *mem ) + ( ( size + 7 ) & ~7UL );
 
-		mem = AllocPooled(MemoryPool,size);
+		mem = AllocPooled ( MemoryPool, size );
 
-		if(mem != NULL)
+		if ( mem != NULL )
 		{
-			(*mem++) = size;
+			( *mem++ ) = size;
 
-			memset(mem, 0, size);
+			memset ( mem, 0, size );
 
 			result = mem;
 		}
 	}
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
 
 /* Allocate memory for a new lock node and initialize it. */
 static struct LockNode *
-allocate_lock_node(
-	LONG					access_mode,
-	const TEXT *			full_name,
-	const struct MsgPort *	user)
+allocate_lock_node ( S32 access_mode, CONST_STR full_name, const struct MsgPort * user )
 {
 	struct LockNode * ln;
 
-	ln = allocate_memory(sizeof(*ln));
-	if(ln != NULL)
+	ln = allocate_memory ( sizeof ( *ln ) );
+	if ( ln != NULL )
 	{
-		memset(ln,0,sizeof(*ln));
+		memset ( ln, 0, sizeof ( *ln ) );
 
-		ln->ln_FileLock.fl_Key		= (LONG)ln;
-		ln->ln_Magic				= ID_SMB_DISK;
-		ln->ln_FileLock.fl_Access	= access_mode;
-		ln->ln_FileLock.fl_Task		= FileSystemPort;
-		ln->ln_FileLock.fl_Volume	= MKBADDR(VolumeNode);
-		ln->ln_FullName				= (TEXT *)full_name;
-		ln->ln_LastUser				= user;
+		ln->ln_FileLock.fl_Key	  = (S32)ln;
+		ln->ln_Magic			  = ID_SMB_DISK;
+		ln->ln_FileLock.fl_Access = access_mode;
+		ln->ln_FileLock.fl_Task	  = FileSystemPort;
+		ln->ln_FileLock.fl_Volume = MKBADDR ( VolumeNode );
+		ln->ln_FullName			  = (STR)full_name;
+		ln->ln_LastUser			  = user;
 	}
 
-	return(ln);
+	return ( ln );
 }
 
 /****************************************************************************/
 
 /* Allocate memory for a new file node and initialize it. */
 static struct FileNode *
-allocate_file_node(
-	LONG						mode,
-	const TEXT *				full_name,
-	const struct FileHandle *	fh,
-	const smba_file_t *			file)
+allocate_file_node ( S32 mode, CONST_STR full_name, const struct FileHandle * fh, const smba_file_t * file )
 {
 	struct FileNode * fn;
 
-	fn = allocate_memory(sizeof(*fn));
-	if(fn != NULL)
+	fn = allocate_memory ( sizeof ( *fn ) );
+	if ( fn != NULL )
 	{
-		memset(fn, 0, sizeof(*fn));
+		memset ( fn, 0, sizeof ( *fn ) );
 
 		fn->fn_Handle	= (struct FileHandle *)fh;
 		fn->fn_Magic	= ID_SMB_DISK;
 		fn->fn_Volume	= VolumeNode;
-		fn->fn_FullName	= (TEXT *)full_name;
+		fn->fn_FullName = (STR)full_name;
 		fn->fn_File		= (smba_file_t *)file;
 		fn->fn_Mode		= mode;
 	}
 
-	return(fn);
+	return ( fn );
 }
 
 /****************************************************************************/
@@ -2576,16 +2532,16 @@ allocate_file_node(
 /* Obtain the number of seconds to add to the current time
  * to translate local time into UTC.
  */
-LONG
-get_time_zone_delta(void)
+S32
+get_time_zone_delta ( void )
 {
-	LONG seconds;
+	S32 seconds;
 
-	if(OverrideLocaleTimeZone)
+	if ( OverrideLocaleTimeZone )
 	{
 		seconds = 60 * TimeZoneOffset;
 	}
-	else if (Locale != NULL)
+	else if ( Locale != NULL )
 	{
 		/* The GMT offset actually is the number of minutes to add to
 		 * the local time to yield Greenwich Mean Time. It is negative
@@ -2599,9 +2555,9 @@ get_time_zone_delta(void)
 		seconds = 0;
 	}
 
-	D(("time zone offset: %ld + %ld = %ld",seconds,DSTOffset,seconds + DSTOffset));
+	D ( ( "time zone offset: %ld + %ld = %ld", seconds, DSTOffset, seconds + DSTOffset ) );
 
-	return(seconds + DSTOffset);
+	return ( seconds + DSTOffset );
 }
 
 /****************************************************************************/
@@ -2609,17 +2565,17 @@ get_time_zone_delta(void)
 /* Obtain the current time, in standard Unix format, adjusted for the
  * local time zone.
  */
-ULONG
-get_current_time(void)
+U32
+get_current_time ( void )
 {
 	smbfs_timer_value tv;
-	ULONG result;
+	U32				  result;
 
-	GetSysTime((APTR)&tv);
+	GetSysTime ( (PTR)&tv );
 
-	result = SMBFS_TIMER_SECONDS(tv) + UNIX_TIME_OFFSET + get_time_zone_delta();
+	result = SMBFS_TIMER_SECONDS ( tv ) + UNIX_TIME_OFFSET + get_time_zone_delta ();
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -2629,46 +2585,46 @@ get_current_time(void)
  * in Unix format.
  */
 void
-seconds_to_tm(time_t seconds,struct tm * tm)
+seconds_to_tm ( time_t seconds, struct tm * tm )
 {
 	struct ClockData clock_data;
 
-	if(seconds < UNIX_TIME_OFFSET)
+	if ( seconds < UNIX_TIME_OFFSET )
 		seconds = 0;
 	else
 		seconds -= UNIX_TIME_OFFSET;
 
-	Amiga2Date(seconds,&clock_data);
+	Amiga2Date ( seconds, &clock_data );
 
-	memset(tm,0,sizeof(*tm));
+	memset ( tm, 0, sizeof ( *tm ) );
 
 	tm->tm_sec	= clock_data.sec;
 	tm->tm_min	= clock_data.min;
-	tm->tm_hour	= clock_data.hour;
-	tm->tm_mday	= clock_data.mday;
+	tm->tm_hour = clock_data.hour;
+	tm->tm_mday = clock_data.mday;
 	tm->tm_mon	= clock_data.month - 1;
-	tm->tm_year	= clock_data.year - 1900;
+	tm->tm_year = clock_data.year - 1900;
 }
 
 /* Calculate the number of seconds that have passed since January 1st 1970
  * based upon the time specification provided. Output is in Unix format.
  */
 time_t
-tm_to_seconds(const struct tm * const tm)
+tm_to_seconds ( const struct tm * const tm )
 {
 	struct ClockData clock_data;
-	time_t seconds;
+	time_t			 seconds;
 
-	clock_data.sec		= tm->tm_sec;
-	clock_data.min		= tm->tm_min;
-	clock_data.hour		= tm->tm_hour;
-	clock_data.mday		= tm->tm_mday;
-	clock_data.month	= tm->tm_mon + 1;
-	clock_data.year		= tm->tm_year + 1900;
+	clock_data.sec	 = tm->tm_sec;
+	clock_data.min	 = tm->tm_min;
+	clock_data.hour	 = tm->tm_hour;
+	clock_data.mday	 = tm->tm_mday;
+	clock_data.month = tm->tm_mon + 1;
+	clock_data.year	 = tm->tm_year + 1900;
 
-	seconds = Date2Amiga(&clock_data) + UNIX_TIME_OFFSET;
+	seconds = Date2Amiga ( &clock_data ) + UNIX_TIME_OFFSET;
 
-	return(seconds);
+	return ( seconds );
 }
 
 /****************************************************************************/
@@ -2676,9 +2632,9 @@ tm_to_seconds(const struct tm * const tm)
 /* This is used by the CVSPrintf() and LocalSNPrintf() functions below. */
 struct FormatContext
 {
-	TEXT *	fc_Buffer;	/* Where to store the next character. */
-	int		fc_Limit;	/* How many more characters may be stored. */
-	int		fc_Size;	/* How many characters were stored so far. */
+	STR fc_Buffer; /* Where to store the next character. */
+	S32 fc_Limit;  /* How many more characters may be stored. */
+	S32 fc_Size;   /* How many characters were stored so far. */
 };
 
 /****************************************************************************/
@@ -2688,35 +2644,37 @@ struct FormatContext
  * RawDoFmt() always passes both.
  */
 static void ASM
-CountChar(REG(d0,TEXT unused_c),REG(a3,struct FormatContext * fc))
+CountChar ( REG ( d0, char unused_c ), REG ( a3, struct FormatContext * fc ) )
 {
+	(void)unused_c;
+
 	fc->fc_Size++;
 }
 
 /* Count the number of characters LocalSNPrintf() would put into a string.
  * Note that this includes the terminating NUL character.
  */
-static LONG
-CVSPrintf(const TEXT * format_string,APTR args)
+static S32
+CVSPrintf ( CONST_STR format_string, PTR args )
 {
 	struct FormatContext fc;
 
 	fc.fc_Size = 0;
 
-	RawDoFmt((STRPTR)format_string,args,(void (*)())CountChar,&fc);
+	RawDoFmt ( (STR)format_string, args, (void ( * ) ())CountChar, &fc );
 
-	return(fc.fc_Size);
+	return ( fc.fc_Size );
 }
 
 /****************************************************************************/
 
 /* Store the next character in the buffer, but only if there is still room. */
 static void ASM
-StuffChar(REG(d0,TEXT c),REG(a3,struct FormatContext * fc))
+StuffChar ( REG ( d0, char c ), REG ( a3, struct FormatContext * fc ) )
 {
-	if(fc->fc_Limit > 0)
+	if ( fc->fc_Limit > 0 )
 	{
-		(*fc->fc_Buffer++) = c;
+		( *fc->fc_Buffer++ ) = c;
 
 		fc->fc_Size++;
 
@@ -2725,21 +2683,21 @@ StuffChar(REG(d0,TEXT c),REG(a3,struct FormatContext * fc))
 }
 
 /* This is the non-varargs variant of LocalSNPrintf() below. */
-static int
-LocalVSNPrintf(STRPTR buffer, int limit, const TEXT * formatString, APTR args)
+static S32
+LocalVSNPrintf ( STR buffer, S32 limit, CONST_STR formatString, PTR args )
 {
 	struct FormatContext fc;
 
-	fc.fc_Buffer	= buffer;
-	fc.fc_Limit		= limit-1;	/* One less character for terminating NUL. */
-	fc.fc_Size		= 0;
+	fc.fc_Buffer = buffer;
+	fc.fc_Limit	 = limit - 1; /* One less character for terminating NUL. */
+	fc.fc_Size	 = 0;
 
-	RawDoFmt(formatString,args,(void (*)())StuffChar,&fc);
+	RawDoFmt ( formatString, args, (void ( * ) ())StuffChar, &fc );
 
-	if(limit > 0)
-		(*fc.fc_Buffer) = '\0';
+	if ( limit > 0 )
+		( *fc.fc_Buffer ) = '\0';
 
-	return(fc.fc_Size);
+	return ( fc.fc_Size );
 }
 
 /****************************************************************************/
@@ -2749,23 +2707,23 @@ LocalVSNPrintf(STRPTR buffer, int limit, const TEXT * formatString, APTR args)
  * Unless limit is 0, the string will be NUL-terminated.
  */
 void VARARGS68K
-LocalSNPrintf(STRPTR buffer, int limit, const TEXT * formatString,...)
+LocalSNPrintf ( STR buffer, S32 limit, CONST_STR formatString, ... )
 {
 	va_list varArgs;
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		va_startlinear(varArgs,formatString);
-		LocalVSNPrintf(buffer,limit,formatString,va_getlinearva(varArgs,APTR));
-		va_end(varArgs);
+		va_startlinear ( varArgs, formatString );
+		LocalVSNPrintf ( buffer, limit, formatString, va_getlinearva ( varArgs, PTR ) );
+		va_end ( varArgs );
 	}
-	#else
+#else
 	{
-		va_start(varArgs,formatString);
-		LocalVSNPrintf(buffer,limit,formatString,varArgs);
-		va_end(varArgs);
+		va_start ( varArgs, formatString );
+		LocalVSNPrintf ( buffer, limit, formatString, varArgs );
+		va_end ( varArgs );
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 }
 
 /****************************************************************************/
@@ -2775,189 +2733,181 @@ LocalSNPrintf(STRPTR buffer, int limit, const TEXT * formatString,...)
  */
 struct addr_entry
 {
-	unsigned short flags;
-	unsigned char address[4];
+	U16 flags;
+	U8	address[4];
 };
 
 struct nmb_header
 {
-	unsigned short name_trn_id;
-	unsigned short flags;
-	unsigned short qdcount;
-	unsigned short ancount;
-	unsigned short nscount;
-	unsigned short arcount;
+	U16 name_trn_id;
+	U16 flags;
+	U16 qdcount;
+	U16 ancount;
+	U16 nscount;
+	U16 arcount;
 };
 
 static void
-L1_Encode(UBYTE * dst, const UBYTE * name, const UBYTE pad, const UBYTE sfx)
+L1_Encode ( U8 * dst, CONST_STR name, const U8 pad, const U8 sfx )
 {
-	int i = 0;
-	int j = 0;
-	int k;
+	S32 i = 0;
+	S32 j = 0;
+	S32 k;
 
-	while(('\0' != name[i]) && (i < 15))
+	while ( ( '\0' != name[i] ) && ( i < 15 ) )
 	{
-		k = ToUpper(name[i]);
+		k = ToUpper ( (U8)name[i] );
 		i++;
-		dst[j++] = 'A' + ((k & 0xF0) >> 4);
-		dst[j++] = 'A' + (k & 0x0F);
+		dst[j++] = 'A' + ( ( k & 0xF0 ) >> 4 );
+		dst[j++] = 'A' + ( k & 0x0F );
 	}
 
-	i = 'A' + ((pad & 0xF0) >> 4);
-	k = 'A' + (pad & 0x0F);
+	i = 'A' + ( ( pad & 0xF0 ) >> 4 );
+	k = 'A' + ( pad & 0x0F );
 
-	while(j < 30)
+	while ( j < 30 )
 	{
 		dst[j++] = i;
 		dst[j++] = k;
 	}
 
-	dst[30] = 'A' + ((sfx & 0xF0) >> 4);
-	dst[31] = 'A' + (sfx & 0x0F);
+	dst[30] = 'A' + ( ( sfx & 0xF0 ) >> 4 );
+	dst[31] = 'A' + ( sfx & 0x0F );
 	dst[32] = '\0';
 }
 
-static int
-L2_Encode(UBYTE * dst, const UBYTE * name, const UBYTE pad, const UBYTE sfx, const UBYTE * scope)
+static S32
+L2_Encode ( U8 * dst, CONST_STR name, const U8 pad, const U8 sfx, CONST_STR scope )
 {
-	int lenpos;
-	int i;
-	int j;
+	S32 lenpos;
+	S32 i;
+	S32 j;
 
-	L1_Encode(&dst[1], name, pad, sfx);
+	L1_Encode ( &dst[1], name, pad, sfx );
 
 	dst[0] = 0x20;
 	lenpos = 33;
 
-	if('\0' != (*scope))
+	if ( '\0' != ( *scope ) )
 	{
 		do
 		{
-			for(i = 0, j = (lenpos + 1);
-			    ('.' != scope[i]) && ('\0' != scope[i]);
-			    i++, j++)
+			for ( i = 0, j = ( lenpos + 1 ); ( '.' != scope[i] ) && ( '\0' != scope[i] ); i++, j++ )
 			{
-				dst[j] = ToUpper(scope[i]);
+				dst[j] = ToUpper ( (U8)scope[i] );
 			}
 
-			dst[lenpos] = (UBYTE)i;
+			dst[lenpos] = (U8)i;
 			lenpos += i + 1;
 			scope += i;
-		}
-		while('.' == (*scope++));
+		} while ( '.' == ( *scope++ ) );
 
 		dst[lenpos] = '\0';
 	}
 
-	return(lenpos + 1);
+	return ( lenpos + 1 );
 }
 
-int
-BroadcastNameQuery(const char *name, const char *scope, UBYTE *address)
+S32
+BroadcastNameQuery ( CONST_STR name, CONST_STR scope, U8 * address )
 {
-	static const UBYTE header[12] =
-	{
-		0x07, 0xB0,	/* 1964 == 0x07B0. */
-		0x01, 0x10,	/* Binary 0 0000 0010001 0000 */
-		0x00, 0x01,	/* One name query. */
-		0x00, 0x00,	/* Zero answers. */
-		0x00, 0x00,	/* Zero authorities. */
+	static const U8 header[12] = {
+		0x07, 0xB0, /* 1964 == 0x07B0. */
+		0x01, 0x10, /* Binary 0 0000 0010001 0000 */
+		0x00, 0x01, /* One name query. */
+		0x00, 0x00, /* Zero answers. */
+		0x00, 0x00, /* Zero authorities. */
 		0x00, 0x00	/* Zero additional. */
 	};
 
-	static const UBYTE query_tail[4] =
-	{
-		0x00, 0x20,
-		0x00, 0x01
-	};
+	static const U8 query_tail[4] = { 0x00, 0x20, 0x00, 0x01 };
 
-	struct timeval tv;
-	fd_set read_fds;
-	int sock_fd;
-	int option_true = 1;
+	struct timeval	   tv;
+	fd_set			   read_fds;
+	S32				   sock_fd;
+	S32				   option_true = 1;
 	struct sockaddr_in sox;
-	struct nmb_header nmb_header;
-	UBYTE buffer[512];
-	int total_len;
-	int i,n;
-	int result;
-	struct servent * s;
+	struct nmb_header  nmb_header;
+	U8				   buffer[512];
+	S32				   total_len;
+	S32				   i, n;
+	S32				   result;
+	struct servent *   s;
 
-	ENTER();
+	ENTER ();
 
-	PROFILE_OFF();
+	PROFILE_OFF ();
 
-	sock_fd = socket(PF_INET, SOCK_DGRAM, IPPROTO_UDP);
-	if(sock_fd < 0)
+	sock_fd = socket ( PF_INET, SOCK_DGRAM, IPPROTO_UDP );
+	if ( sock_fd < 0 )
 	{
-		SHOWMSG("couldn't get the socket");
+		SHOWMSG ( "couldn't get the socket" );
 		result = errno;
 		goto out;
 	}
 
-	if(setsockopt(sock_fd, SOL_SOCKET, SO_BROADCAST, &option_true, sizeof(option_true)) < 0)
+	if ( setsockopt ( sock_fd, SOL_SOCKET, SO_BROADCAST, &option_true, sizeof ( option_true ) ) < 0 )
 	{
-		SHOWMSG("couldn't enable the broadcast option");
+		SHOWMSG ( "couldn't enable the broadcast option" );
 		result = errno;
 		goto out;
 	}
 
-	memset(&sox,0,sizeof(sox));
+	memset ( &sox, 0, sizeof ( sox ) );
 
-	sox.sin_family = AF_INET;
-	sox.sin_addr.s_addr = htonl(0xFFFFFFFF);
+	sox.sin_family		= AF_INET;
+	sox.sin_addr.s_addr = htonl ( 0xFFFFFFFF );
 
-	s = getservbyname("netbios-ns","udp");
-	if(s != NULL)
+	s = getservbyname ( "netbios-ns", "udp" );
+	if ( s != NULL )
 		sox.sin_port = s->s_port;
 	else
-		sox.sin_port = htons(137);
+		sox.sin_port = htons ( 137 );
 
-	memcpy(buffer, header, (total_len = sizeof(header)));
+	memcpy ( buffer, header, ( total_len = sizeof ( header ) ) );
 
-	n = L2_Encode(&buffer[total_len], name, ' ', '\0', scope);
+	n = L2_Encode ( &buffer[total_len], name, ' ', '\0', scope );
 	total_len += n;
 
-	ASSERT( total_len <= (int)sizeof(buffer) );
+	ASSERT ( total_len <= (S32)sizeof ( buffer ) );
 
-	memcpy(&buffer[total_len], query_tail, sizeof(query_tail));
-	total_len += sizeof(query_tail);
+	memcpy ( &buffer[total_len], query_tail, sizeof ( query_tail ) );
+	total_len += sizeof ( query_tail );
 
-	ASSERT( total_len <= (int)sizeof(buffer) );
+	ASSERT ( total_len <= (S32)sizeof ( buffer ) );
 
 	result = ENOENT;
-	n = 0;
+	n	   = 0;
 
 	/* Send the query packet; retry five times with a one-second
 	 * delay in between.
 	 */
-	for(i = 0 ; i < 5 ; i++)
+	for ( i = 0; i < 5; i++ )
 	{
-		if(sendto(sock_fd, (void *) buffer, total_len, 0, (struct sockaddr *)&sox, sizeof(struct sockaddr_in)) < 0)
+		if ( sendto ( sock_fd, (PTR)buffer, total_len, 0, (struct sockaddr *)&sox, sizeof ( struct sockaddr_in ) ) < 0 )
 		{
-			SHOWMSG("could not send the packet");
+			SHOWMSG ( "could not send the packet" );
 			result = errno;
 			goto out;
 		}
 
 		/* Wait for a response to arrive. */
-		tv.tv_sec = 1;
+		tv.tv_sec  = 1;
 		tv.tv_usec = 0;
 
-		FD_ZERO(&read_fds);
-		FD_SET(sock_fd,&read_fds);
+		FD_ZERO ( &read_fds );
+		FD_SET ( sock_fd, &read_fds );
 
-		if(WaitSelect(sock_fd+1, &read_fds, NULL, NULL, &tv, NULL) > 0)
+		if ( WaitSelect ( sock_fd + 1, &read_fds, NULL, NULL, &tv, NULL ) > 0 )
 		{
-			n = recv(sock_fd, buffer, sizeof(buffer), 0);
-			if(n < 0)
+			n = recv ( sock_fd, buffer, sizeof ( buffer ), 0 );
+			if ( n < 0 )
 			{
-				SHOWMSG("could not pick up the response packet");
+				SHOWMSG ( "could not pick up the response packet" );
 				result = errno;
 				goto out;
 			}
-			else if (n > 0)
+			else if ( n > 0 )
 			{
 				break;
 			}
@@ -2965,46 +2915,45 @@ BroadcastNameQuery(const char *name, const char *scope, UBYTE *address)
 	}
 
 	/* Did we get anything at all? */
-	if(n > (int)sizeof(nmb_header))
+	if ( n > (S32)sizeof ( nmb_header ) )
 	{
 		/* Check whether the query was successful. */
-		memcpy(&nmb_header, buffer, sizeof(nmb_header));
-		if((nmb_header.flags & 0xF) == OK)
+		memcpy ( &nmb_header, buffer, sizeof ( nmb_header ) );
+		if ( ( nmb_header.flags & 0xF ) == OK )
 		{
 			/* Find the NB/IP fields which directly follow
 			 * the name.
 			 */
-			for(i = sizeof(header) + strlen(&buffer[sizeof(header)])+1 ;
-			    i < n - (int)sizeof(query_tail) ;
-			    i++)
+			for ( i = sizeof ( header ) + strlen ( (CONST_STR)&buffer[sizeof ( header )] ) + 1;
+				  i < n - (S32)sizeof ( query_tail ); i++ )
 			{
-				if(memcmp(&buffer[i], query_tail, sizeof(query_tail)) == SAME)
+				if ( memcmp ( &buffer[i], query_tail, sizeof ( query_tail ) ) == SAME )
 				{
-					int start;
+					S32 start;
 
 					/* This should be the start of the interesting bits;
 					 * we skip the NB/IP fields and the TTL field.
 					 */
-					start = i + sizeof(query_tail) + sizeof(long);
-					if(start < n)
+					start = i + sizeof ( query_tail ) + sizeof ( S32 );
+					if ( start < n )
 					{
-						unsigned short read_len;
+						U16				  read_len;
 						struct addr_entry addr_entry;
 
 						/* This should be the read length. */
-						memcpy(&read_len, &buffer[start], 2);
+						memcpy ( &read_len, &buffer[start], 2 );
 
 						/* Is there any useful and readable data attached? */
-						if(read_len >= sizeof(addr_entry) &&
-						   start + (int)sizeof(read_len) + (int)sizeof(addr_entry) <= n)
+						if ( read_len >= sizeof ( addr_entry )
+							 && start + (S32)sizeof ( read_len ) + (S32)sizeof ( addr_entry ) <= n )
 						{
 							/* Copy a single address entry; this should be
 							 * just the one we need.
 							 */
-							memcpy(&addr_entry, &buffer[start + sizeof(read_len)], sizeof(addr_entry));
+							memcpy ( &addr_entry, &buffer[start + sizeof ( read_len )], sizeof ( addr_entry ) );
 
 							/* Copy the address field (IPv4 only). */
-							memcpy(address, addr_entry.address, 4);
+							memcpy ( address, addr_entry.address, 4 );
 
 							result = 0;
 						}
@@ -3016,130 +2965,117 @@ BroadcastNameQuery(const char *name, const char *scope, UBYTE *address)
 		}
 	}
 
- out:
+out:
 
-	if(sock_fd >= 0)
-		CloseSocket(sock_fd);
+	if ( sock_fd >= 0 )
+		CloseSocket ( sock_fd );
 
-	PROFILE_ON();
+	PROFILE_ON ();
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /* This is the counterpart to the BroadcastNameQuery() function
  * which not only retrieves the name of the workstation, but also
  * the name of the workgroup, if possible.
  */
-int
-SendNetBIOSStatusQuery(
-	struct sockaddr_in	sox,
-	char *				server_name,
-	int					server_name_size,
-	char *				workgroup_name,
-	int					workgroup_name_size)
+S32
+SendNetBIOSStatusQuery ( struct sockaddr_in sox, STR server_name, S32 server_name_size, STR workgroup_name,
+						 S32 workgroup_name_size )
 {
-	static const UBYTE query[] =
-	{
-		0x07, 0xB2,	/* 1970 == 0x07B2. */
-		0x00, 0x00,	/* Binary 0 0000 0010001 0000 */
-		0x00, 0x01,	/* One name query. */
-		0x00, 0x00,	/* Zero answers. */
-		0x00, 0x00,	/* Zero authorities. */
-		0x00, 0x00,	/* Zero additional. */
+	static const U8 query[]
+		= { 0x07, 0xB2, /* 1970 == 0x07B2. */
+			0x00, 0x00, /* Binary 0 0000 0010001 0000 */
+			0x00, 0x01, /* One name query. */
+			0x00, 0x00, /* Zero answers. */
+			0x00, 0x00, /* Zero authorities. */
+			0x00, 0x00, /* Zero additional. */
 
-		/* Question name: "*" padded with \0 bytes, layer 2 encoded, NUL-terminated. */
-		0x20,	/* NetBIOS name format. */
-		0x43, 0x4b, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
-		0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
-		0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
-		0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
-		0x00,
+			/* Question name: "*" padded with \0 bytes, layer 2 encoded, NUL-terminated. */
+			0x20, /* NetBIOS name format. */
+			0x43, 0x4b, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41,
+			0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x41, 0x00,
 
-		/* Question type: NBSTAT = 33 (NetBIOS status query) */
-		0x00, 0x21,
+			/* Question type: NBSTAT = 33 (NetBIOS status query) */
+			0x00, 0x21,
 
-		/* Question class: IN = 1 */
-		0x00, 0x01
-	};
+			/* Question class: IN = 1 */
+			0x00, 0x01 };
 
-	static const UBYTE query_tail[4] =
-	{
-		0x00, 0x21,
-		0x00, 0x01
-	};
+	static const U8 query_tail[4] = { 0x00, 0x21, 0x00, 0x01 };
 
-	struct timeval tv;
-	fd_set read_fds;
-	int sock_fd;
+	struct timeval	  tv;
+	fd_set			  read_fds;
+	S32				  sock_fd;
 	struct nmb_header nmb_header;
-	UBYTE buffer[512];
-	int i,n;
-	int result;
-	struct servent * s;
+	U8				  buffer[512];
+	S32				  i, n;
+	S32				  result;
+	struct servent *  s;
 
-	ENTER();
+	ENTER ();
 
-	PROFILE_OFF();
+	PROFILE_OFF ();
 
-	if(server_name != NULL && server_name_size > 0)
+	if ( server_name != NULL && server_name_size > 0 )
 	{
 		server_name_size--;
 		server_name[0] = '\0';
 	}
 
-	if(workgroup_name != NULL && workgroup_name_size > 0)
+	if ( workgroup_name != NULL && workgroup_name_size > 0 )
 	{
 		workgroup_name_size--;
 		workgroup_name[0] = '\0';
 	}
 
-	sock_fd = socket(PF_INET, SOCK_DGRAM, IPPROTO_UDP);
-	if(sock_fd < 0)
+	sock_fd = socket ( PF_INET, SOCK_DGRAM, IPPROTO_UDP );
+	if ( sock_fd < 0 )
 	{
-		SHOWMSG("couldn't get the socket");
+		SHOWMSG ( "couldn't get the socket" );
 		result = errno;
 		goto out;
 	}
 
-	s = getservbyname("netbios-ns","udp");
-	if(s != NULL)
+	s = getservbyname ( "netbios-ns", "udp" );
+	if ( s != NULL )
 		sox.sin_port = s->s_port;
 	else
-		sox.sin_port = htons(137);
+		sox.sin_port = htons ( 137 );
 
 	result = ENOENT;
-	n = 0;
+	n	   = 0;
 
 	/* Send the query packet; retry five times with a one-second
 	 * delay in between.
 	 */
-	for(i = 0 ; i < 5 ; i++)
+	for ( i = 0; i < 5; i++ )
 	{
-		if(sendto(sock_fd, (void *) query, sizeof(query), 0, (struct sockaddr *)&sox, sizeof(sox)) < 0)
+		if ( sendto ( sock_fd, (PTR)query, sizeof ( query ), 0, (struct sockaddr *)&sox, sizeof ( sox ) ) < 0 )
 		{
-			SHOWMSG("could not send the packet");
+			SHOWMSG ( "could not send the packet" );
 			result = errno;
 			goto out;
 		}
 
 		/* Wait for a response to arrive. */
-		tv.tv_sec = 1;
+		tv.tv_sec  = 1;
 		tv.tv_usec = 0;
 
-		FD_ZERO(&read_fds);
-		FD_SET(sock_fd,&read_fds);
+		FD_ZERO ( &read_fds );
+		FD_SET ( sock_fd, &read_fds );
 
-		if(WaitSelect(sock_fd+1, &read_fds, NULL, NULL, &tv, NULL) > 0)
+		if ( WaitSelect ( sock_fd + 1, &read_fds, NULL, NULL, &tv, NULL ) > 0 )
 		{
-			n = recv(sock_fd, buffer, sizeof(buffer), 0);
-			if(n < 0)
+			n = recv ( sock_fd, buffer, sizeof ( buffer ), 0 );
+			if ( n < 0 )
 			{
-				SHOWMSG("could not pick up the response packet");
+				SHOWMSG ( "could not pick up the response packet" );
 				result = errno;
 				goto out;
 			}
-			else if (n > 0)
+			else if ( n > 0 )
 			{
 				break;
 			}
@@ -3147,115 +3083,112 @@ SendNetBIOSStatusQuery(
 	}
 
 	/* Did we get anything at all? */
-	if(n > (int)sizeof(nmb_header))
+	if ( n > (S32)sizeof ( nmb_header ) )
 	{
 		/* Check whether the query was successful, is a response,
 		 * and if there is an answer in it.
 		 */
-		memcpy(&nmb_header, buffer, sizeof(nmb_header));
+		memcpy ( &nmb_header, buffer, sizeof ( nmb_header ) );
 
-		D(("status = %ld", (nmb_header.flags & 0xF)));
-		D(("is response = %s", (nmb_header.flags & 0x8000) ? "yes" : "no"));
-		D(("number of answers = %ld", nmb_header.ancount));
+		D ( ( "status = %ld", ( nmb_header.flags & 0xF ) ) );
+		D ( ( "is response = %s", ( nmb_header.flags & 0x8000 ) ? "yes" : "no" ) );
+		D ( ( "number of answers = %ld", nmb_header.ancount ) );
 
-		if((nmb_header.flags & 0xF) == OK &&
-		   (nmb_header.flags & 0x8000) != 0 &&
-		   nmb_header.ancount > 0)
+		if ( ( nmb_header.flags & 0xF ) == OK && ( nmb_header.flags & 0x8000 ) != 0 && nmb_header.ancount > 0 )
 		{
 			/* Find the NB/IP fields which directly follow
 			 * the name.
 			 */
-			for(i = sizeof(nmb_header) + strlen(&buffer[sizeof(nmb_header)])+1 ;
-			    i < n - (int)sizeof(query_tail) ;
-			    i++)
+			for ( i = sizeof ( nmb_header ) + strlen ( (CONST_STR)&buffer[sizeof ( nmb_header )] ) + 1;
+				  i < n - (S32)sizeof ( query_tail ); i++ )
 			{
-				if(memcmp(&buffer[i], query_tail, sizeof(query_tail)) == SAME)
+				if ( memcmp ( &buffer[i], query_tail, sizeof ( query_tail ) ) == SAME )
 				{
-					int start;
+					S32 start;
 
-					SHOWMSG("found a response");
+					SHOWMSG ( "found a response" );
 
 					/* This should be the start of the interesting bits;
 					 * we skip the NB/IP fields and the TTL field.
 					 */
-					start = i + sizeof(query_tail) + sizeof(long);
-					if(start < n)
+					start = i + sizeof ( query_tail ) + sizeof ( S32 );
+					if ( start < n )
 					{
-						unsigned short data_length;
+						U16 data_length;
 
 						/* Get the data length. */
-						memcpy(&data_length, &buffer[start], 2);
+						memcpy ( &data_length, &buffer[start], 2 );
 						start += 2;
 
-						SHOWVALUE(data_length);
+						SHOWVALUE ( data_length );
 
-						if(data_length > 0 && start + data_length <= n)
+						if ( data_length > 0 && start + data_length <= n )
 						{
-							int number_of_names;
+							S32 number_of_names;
 
 							number_of_names = buffer[start++];
 
-							SHOWVALUE(number_of_names);
+							SHOWVALUE ( number_of_names );
 
-							if(number_of_names > 0)
+							if ( number_of_names > 0 )
 							{
-								const char * server_name_record = NULL;
-								const char * workgroup_name_record = NULL;
-								const char * s;
-								unsigned short flags;
-								int type;
-								int j, l;
+								CONST_STR server_name_record	= NULL;
+								CONST_STR workgroup_name_record = NULL;
+								CONST_STR s;
+								U16		  flags;
+								S32		  type;
+								S32		  j, l;
 
-								for(j = 0 ;
-								    j < number_of_names && (server_name_record == NULL || workgroup_name_record == NULL) ;
-									j++)
+								for ( j = 0;
+									  j < number_of_names && ( server_name_record == NULL || workgroup_name_record == NULL );
+									  j++ )
 								{
 									l = 15;
 
-									s = (char *)&buffer[start];
+									s = (STR)&buffer[start];
 									start += l;
 
 									/* Remove padding. */
-									while(l > 0 && s[l-1] == ' ')
+									while ( l > 0 && s[l - 1] == ' ' )
 										l--;
 
 									type = buffer[start++];
 
-									memcpy(&flags, &buffer[start], 2);
+									memcpy ( &flags, &buffer[start], 2 );
 									start += 2;
 
-									#if DEBUG
+#if DEBUG
 									{
-										TEXT name_copy[20];
+										char name_copy[20];
 
-										if(l > sizeof(name_copy)-1)
-											l = sizeof(name_copy)-1;
+										if ( l > (S32)( sizeof ( name_copy ) - 1 ) )
+											l = sizeof ( name_copy ) - 1;
 
-										memcpy(name_copy,s,l);
+										memcpy ( name_copy, s, l );
 										name_copy[l] = '\0';
 
-										D(("name='%s', len=%ld, type=%ld, flags=0x%04lx", name_copy, l, type, flags));
+										D ( ( "name='%s', len=%ld, type=%ld, flags=0x%04lx", name_copy, l, type, flags ) );
 									}
-									#endif /* DEBUG */
+#endif /* DEBUG */
 
 									/* Not a group name, and name is active? */
-									if((flags & 0x8400) == 0x0400)
+									if ( ( flags & 0x8400 ) == 0x0400 )
 									{
-										if(type == 0x00) /* workstation/redirector */
+										if ( type == 0x00 ) /* workstation/redirector */
 										{
-											if(server_name_record == NULL)
+											if ( server_name_record == NULL )
 											{
 												server_name_record = s;
 
-												if(server_name != NULL && server_name_size > 0)
+												if ( server_name != NULL && server_name_size > 0 )
 												{
-													if(l > server_name_size)
+													if ( l > server_name_size )
 														l = server_name_size;
 
-													memcpy(server_name, s, l);
+													memcpy ( server_name, s, l );
 													server_name[l] = '\0';
 
-													D(("server name is '%s'", server_name));
+													D ( ( "server name is '%s'", server_name ) );
 												}
 
 												result = OK;
@@ -3263,23 +3196,23 @@ SendNetBIOSStatusQuery(
 										}
 									}
 									/* Group name, and name is active? */
-									else if ((flags & 0x8400) == 0x8400)
+									else if ( ( flags & 0x8400 ) == 0x8400 )
 									{
-										if(type == 0x00) /* workstation/redirector */
+										if ( type == 0x00 ) /* workstation/redirector */
 										{
-											if(workgroup_name_record == NULL)
+											if ( workgroup_name_record == NULL )
 											{
 												workgroup_name_record = s;
 
-												if(workgroup_name != NULL && workgroup_name_size > 0)
+												if ( workgroup_name != NULL && workgroup_name_size > 0 )
 												{
-													if(l > workgroup_name_size)
+													if ( l > workgroup_name_size )
 														l = workgroup_name_size;
 
-													memcpy(workgroup_name, s, l);
+													memcpy ( workgroup_name, s, l );
 													workgroup_name[l] = '\0';
 
-													D(("workgroup name is '%s'", workgroup_name));
+													D ( ( "workgroup name is '%s'", workgroup_name ) );
 												}
 
 												result = OK;
@@ -3291,12 +3224,12 @@ SendNetBIOSStatusQuery(
 						}
 						else
 						{
-							SHOWMSG("too much data");
+							SHOWMSG ( "too much data" );
 						}
 					}
 					else
 					{
-						SHOWMSG("nothing useful in there");
+						SHOWMSG ( "nothing useful in there" );
 					}
 
 					break;
@@ -3306,18 +3239,18 @@ SendNetBIOSStatusQuery(
 	}
 	else
 	{
-		D(("didn't receive anything useful (n=%ld)", n));
+		D ( ( "didn't receive anything useful (n=%ld)", n ) );
 	}
 
- out:
+out:
 
-	if(sock_fd >= 0)
-		CloseSocket(sock_fd);
+	if ( sock_fd >= 0 )
+		CloseSocket ( sock_fd );
 
-	PROFILE_ON();
+	PROFILE_ON ();
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
@@ -3327,55 +3260,57 @@ SendNetBIOSStatusQuery(
  * Workbench.
  */
 static void
-send_disk_change_notification(ULONG class)
+send_disk_change_notification ( U32 class )
 {
 	struct IOStdReq * input_request = NULL;
-	struct MsgPort * input_port;
+	struct MsgPort *  input_port;
 	struct InputEvent ie;
 
-	ENTER();
+	ENTER ();
 
-	PROFILE_OFF();
+	PROFILE_OFF ();
 
-	input_port = CreateMsgPort();
-	if(input_port == NULL)
+	input_port = AllocSysObjectTags ( ASOT_PORT, ASOPORT_AllocSig, TRUE, TAG_END );
+	if ( input_port == NULL )
 		goto out;
 
-	input_request = (struct IOStdReq *)CreateIORequest(input_port,sizeof(*input_request));
-	if(input_request == NULL)
+	input_request
+		= AllocSysObjectTags ( ASOT_IOREQUEST, ASOIOR_Size, sizeof ( *input_request ), ASOIOR_ReplyPort, input_port, TAG_END );
+	if ( input_request == NULL )
 		goto out;
 
-	if(OpenDevice("input.device",0,(struct IORequest *)input_request,0) != OK)
+	if ( OpenDevice ( "input.device", 0, (struct IORequest *)input_request, 0 ) != OK )
 		goto out;
 
-	memset(&ie,0,sizeof(ie));
+	memset ( &ie, 0, sizeof ( ie ) );
 
 	ie.ie_Class		= class;
-	ie.ie_Qualifier	= IEQUALIFIER_MULTIBROADCAST;
+	ie.ie_Qualifier = IEQUALIFIER_MULTIBROADCAST;
 
-	GetSysTime(&ie.ie_TimeStamp);
+	GetSysTime ( &ie.ie_TimeStamp );
 
-	input_request->io_Command	= IND_WRITEEVENT;
-	input_request->io_Data		= &ie;
-	input_request->io_Length	= sizeof(ie);
+	input_request->io_Command = IND_WRITEEVENT;
+	input_request->io_Data	  = &ie;
+	input_request->io_Length  = sizeof ( ie );
 
-	DoIO((struct IORequest *)input_request);
+	DoIO ( (struct IORequest *)input_request );
 
- out:
+out:
 
-	if(input_request != NULL)
+	if ( input_request != NULL )
 	{
-		if(input_request->io_Device != NULL)
-			CloseDevice((struct IORequest *)input_request);
+		if ( input_request->io_Device != NULL )
+			CloseDevice ( (struct IORequest *)input_request );
 
-		DeleteIORequest((struct IORequest *)input_request);
+		FreeSysObject ( ASOT_IOREQUEST, input_request );
 	}
 
-	DeleteMsgPort(input_port);
+	if ( input_port != NULL )
+		FreeSysObject ( ASOT_PORT, input_port );
 
-	PROFILE_ON();
+	PROFILE_ON ();
 
-	LEAVE();
+	LEAVE ();
 }
 
 /****************************************************************************/
@@ -3384,151 +3319,149 @@ send_disk_change_notification(ULONG class)
  * skipping a particular entry if necessary.
  */
 static struct FileNode *
-find_file_node_by_name(const TEXT * name,const struct FileNode * skip)
+find_file_node_by_name ( CONST_STR name, const struct FileNode * skip )
 {
 	struct FileNode * result = NULL;
 	struct FileNode * fn;
 
-	ASSERT( name != NULL );
+	ASSERT ( name != NULL );
 
-	#ifndef USE_SPLAY_TREE
+#ifndef USE_SPLAY_TREE
 	{
-		D(("searching for file with name '%s'", name));
+		D ( ( "searching for file with name '%s'", name ) );
 
-		for(fn = (struct FileNode *)FileList.mlh_Head ;
-		    fn->fn_MinNode.mln_Succ != NULL ;
-		    fn = (struct FileNode *)fn->fn_MinNode.mln_Succ)
+		for ( fn = (struct FileNode *)FileList.mlh_Head; fn->fn_MinNode.mln_Succ != NULL;
+			  fn = (struct FileNode *)fn->fn_MinNode.mln_Succ )
 		{
-			if(fn != skip && compare_names(name,fn->fn_FullName) == SAME)
+			if ( fn != skip && compare_names ( name, fn->fn_FullName ) == SAME )
 			{
 				result = fn;
 				break;
 			}
 		}
 
-		if(result != NULL)
-			D(("found it (= 0x%08lx)", result));
+		if ( result != NULL )
+			D ( ( "found it (= 0x%08lx)", result ) );
 		else
-			SHOWMSG("didn't find it");
+			SHOWMSG ( "didn't find it" );
 	}
-	#else
+#else
 	{
 		struct splay_node * sn;
 
-		D(("looking up file with name '%s'", name));
+		D ( ( "looking up file with name '%s'", name ) );
 
 		/* Find the list of all files which match the given name. */
-		sn = splay_tree_find(&FileNameTree, (splay_key_t)name);
-		if(sn != NULL)
+		sn = splay_tree_find ( &FileNameTree, (splay_key_t)name );
+		if ( sn != NULL )
 		{
 			fn = (struct FileNode *)sn->sn_userdata;
 
-			ASSERT( fn != NULL );
+			ASSERT ( fn != NULL );
 
 			/* Use this entry, unless it's the one which we
 			 * wanted to skip.
 			 */
-			if (fn != skip)
+			if ( fn != skip )
 			{
 				result = fn;
 
-				D(("found it (= 0x%08lx)", (ULONG)result));
+				D ( ( "found it (= 0x%08lx)", (U32)result ) );
 			}
 			/* Use the next entry in the list, if possible. */
-			else if (sn->sn_next != NULL)
+			else if ( sn->sn_next != NULL )
 			{
 				result = (struct FileNode *)sn->sn_next->sn_userdata;
 
-				D(("found it, but can't use it, so using the next best entry (= 0x%08lx)", (ULONG)result));
+				D ( ( "found it, but can't use it, so using the next best entry (= 0x%08lx)", (U32)result ) );
 
-				if(result == NULL)
-					SHOWMSG("...but didn't actually find it");
+				if ( result == NULL )
+					SHOWMSG ( "...but didn't actually find it" );
 			}
 			else
 			{
-				SHOWMSG("didn't find it");
+				SHOWMSG ( "didn't find it" );
 			}
 		}
 		else
 		{
-			SHOWMSG("didn't find it");
+			SHOWMSG ( "didn't find it" );
 		}
 	}
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 
-	return(result);
+	return ( result );
 }
 
 /* Find the lock node corresponding to a given name,
  * skipping a particular entry if necessary.
  */
 static struct LockNode *
-find_lock_node_by_name(const TEXT * name,const struct LockNode * skip)
+find_lock_node_by_name ( CONST_STR name, const struct LockNode * skip )
 {
 	struct LockNode * result = NULL;
 	struct LockNode * ln;
 
-	#ifndef USE_SPLAY_TREE
+#ifndef USE_SPLAY_TREE
 	{
-		D(("searching for lock with name '%s'", name));
+		D ( ( "searching for lock with name '%s'", name ) );
 
-		for(ln = (struct LockNode *)LockList.mlh_Head ;
-		    ln->ln_MinNode.mln_Succ != NULL ;
-		    ln = (struct LockNode *)ln->ln_MinNode.mln_Succ)
+		for ( ln = (struct LockNode *)LockList.mlh_Head; ln->ln_MinNode.mln_Succ != NULL;
+			  ln = (struct LockNode *)ln->ln_MinNode.mln_Succ )
 		{
-			if(ln != skip && compare_names(name,ln->ln_FullName) == SAME)
+			if ( ln != skip && compare_names ( name, ln->ln_FullName ) == SAME )
 			{
 				result = ln;
 				break;
 			}
 		}
 
-		if(result != NULL)
-			D(("found it (= 0x%08lx)", result));
+		if ( result != NULL )
+			D ( ( "found it (= 0x%08lx)", result ) );
 		else
-			SHOWMSG("didn't find it");
+			SHOWMSG ( "didn't find it" );
 	}
-	#else
+#else
 	{
 		struct splay_node * sn;
 
-		D(("looking up lock with name '%s'", name));
+		D ( ( "looking up lock with name '%s'", name ) );
 
-		sn = splay_tree_find(&LockNameTree, (splay_key_t)name);
-		if(sn != NULL)
+		sn = splay_tree_find ( &LockNameTree, (splay_key_t)name );
+		if ( sn != NULL )
 		{
 			ln = (struct LockNode *)sn->sn_userdata;
 
-			ASSERT( ln != NULL );
+			ASSERT ( ln != NULL );
 
-			if (ln != skip)
+			if ( ln != skip )
 			{
 				result = ln;
 
-				D(("found it (= 0x%08lx)", (ULONG)result));
+				D ( ( "found it (= 0x%08lx)", (U32)result ) );
 			}
-			else if (sn->sn_next != NULL)
+			else if ( sn->sn_next != NULL )
 			{
 				result = (struct LockNode *)sn->sn_next->sn_userdata;
 
-				D(("found it, but can't use it, so using the next best entry (= 0x%08lx)", (ULONG)result));
+				D ( ( "found it, but can't use it, so using the next best entry (= 0x%08lx)", (U32)result ) );
 
-				if(result == NULL)
-					SHOWMSG("...but didn't actually find it");
+				if ( result == NULL )
+					SHOWMSG ( "...but didn't actually find it" );
 			}
 			else
 			{
-				SHOWMSG("didn't find it");
+				SHOWMSG ( "didn't find it" );
 			}
 		}
 		else
 		{
-			SHOWMSG("didn't find it");
+			SHOWMSG ( "didn't find it" );
 		}
 	}
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 
-	return(result);
+	return ( result );
 }
 
 /* Check whether a new reference to be made to a named
@@ -3538,76 +3471,76 @@ find_lock_node_by_name(const TEXT * name,const struct LockNode * skip)
  * mode. This is the case which this function is
  * trying to avoid.
  */
-static int
-check_access_mode_collision(const TEXT * name,LONG mode)
+static S32
+check_access_mode_collision ( CONST_STR name, S32 mode )
 {
-	int error = ERROR_OBJECT_IN_USE;
+	S32				  error = ERROR_OBJECT_IN_USE;
 	struct LockNode * ln;
 	struct FileNode * fn;
 
-	ENTER();
+	ENTER ();
 
-	D(("name = '%s'", escape_name(name)));
+	D ( ( "name = '%s'", escape_name ( name ) ) );
 
-	fn = find_file_node_by_name(name,NULL);
-	if(fn != NULL)
+	fn = find_file_node_by_name ( name, NULL );
+	if ( fn != NULL )
 	{
-		if(mode != SHARED_LOCK || fn->fn_Mode != SHARED_LOCK)
+		if ( mode != SHARED_LOCK || fn->fn_Mode != SHARED_LOCK )
 		{
-			D(("collides with '%s'",escape_name(fn->fn_FullName)));
+			D ( ( "collides with '%s'", escape_name ( fn->fn_FullName ) ) );
 			goto out;
 		}
 	}
 
-	ln = find_lock_node_by_name(name,NULL);
-	if(ln != NULL)
+	ln = find_lock_node_by_name ( name, NULL );
+	if ( ln != NULL )
 	{
-		if(mode != SHARED_LOCK || ln->ln_FileLock.fl_Access != SHARED_LOCK)
+		if ( mode != SHARED_LOCK || ln->ln_FileLock.fl_Access != SHARED_LOCK )
 		{
-			D(("collides with '%s'",escape_name(ln->ln_FullName)));
+			D ( ( "collides with '%s'", escape_name ( ln->ln_FullName ) ) );
 			goto out;
 		}
 	}
 
 	error = OK;
 
- out:
+out:
 
-	RETURN(error);
-	return(error);
+	RETURN ( error );
+	return ( error );
 }
 
 /* Find out whether there already exists a reference to a
  * certain file or directory. Returns an AmigaDOS error
  * code if so, and 0 otherwise.
  */
-static int
-name_already_in_use(const TEXT * name)
+static S32
+name_already_in_use ( CONST_STR name )
 {
-	int error = ERROR_OBJECT_IN_USE;
+	S32 error = ERROR_OBJECT_IN_USE;
 
-	ENTER();
+	ENTER ();
 
-	SHOWSTRING(name);
+	SHOWSTRING ( name );
 
-	if(find_file_node_by_name(name,NULL))
+	if ( find_file_node_by_name ( name, NULL ) )
 	{
-		SHOWMSG("found a file by that name");
+		SHOWMSG ( "found a file by that name" );
 		goto out;
 	}
 
-	if(find_lock_node_by_name(name,NULL) != NULL)
+	if ( find_lock_node_by_name ( name, NULL ) != NULL )
 	{
-		SHOWMSG("found a lock by that name");
+		SHOWMSG ( "found a lock by that name" );
 		goto out;
 	}
 
 	error = OK;
 
- out:
+out:
 
-	RETURN(error);
-	return(error);
+	RETURN ( error );
+	return ( error );
 }
 
 /* Check whether an AmigaDOS path name uses special characters which should be
@@ -3627,180 +3560,180 @@ name_already_in_use(const TEXT * name)
  * We also reject the use of "." and ".." as path names.
  */
 static BOOL
-path_name_is_invalid(const TEXT * name, int name_len)
+path_name_is_invalid ( CONST_STR name, S32 name_len )
 {
 	BOOL result = TRUE;
-	TEXT c;
-	int i;
+	char c;
+	S32	 i;
 
 	/* Disallow "." and "..". */
-	if((name_len == 1 && name[0] == '.') || (name_len == 1 && name[0] == '.' && name[1] == '.'))
+	if ( ( name_len == 1 && name[0] == '.' ) || ( name_len == 1 && name[0] == '.' && name[1] == '.' ) )
 		goto out;
 
-	for(i = 0 ; i < name_len ; i++)
+	for ( i = 0; i < name_len; i++ )
 	{
 		c = name[i];
 
-		if(c < ' ' || strchr("<>\"\\|?*", c) != NULL)
+		if ( c < ' ' || strchr ( "<>\"\\|?*", c ) != NULL )
 			goto out;
 	}
 
 	result = FALSE;
 
- out:
+out:
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
 
 /* Convert a POSIX error code into an AmigaDOS error code. */
-static LONG
-map_errno_to_ioerr(int error)
+static S32
+map_errno_to_ioerr ( S32 error )
 {
 	/* Not all of these mappings make good sense; bear in mind that
 	 * POSIX covers more than a hundred different error codes
 	 * whereas with AmigaDOS we're stranded with a measly 48...
 	 */
-	static const int map_posix_to_amigados[][2] =
-	{
-		{ E2BIG,			ERROR_TOO_MANY_ARGS },			/* Argument list too long */
-		{ EACCES,			ERROR_READ_PROTECTED },			/* Permission denied */
-		{ EADDRINUSE,		ERROR_OBJECT_IN_USE },			/* Address already in use */
-		{ EADDRNOTAVAIL,	ERROR_DIR_NOT_FOUND },			/* Can't assign requested address */
-		{ EAFNOSUPPORT,		ERROR_NOT_IMPLEMENTED },		/* Address family not supported by protocol family */
-		{ EAGAIN, 			ERROR_LOCK_TIMEOUT },			/* Resource temporarily unavailable */
-		{ EBADF,			ERROR_INVALID_LOCK },			/* Bad file descriptor */
-		{ EBUSY,			ERROR_OBJECT_IN_USE },			/* Device busy */
-		{ ECONNABORTED,		ERROR_DIR_NOT_FOUND },			/* Software caused connection abort */
-		{ ECONNREFUSED,		ERROR_OBJECT_IN_USE },			/* Connection refused */
-		{ ECONNRESET,		ERROR_DIR_NOT_FOUND },			/* Connection reset by peer */
-		{ EDEADLK,			ERROR_READ_PROTECTED },			/* Resource deadlock avoided */
-		{ EDESTADDRREQ,		ERROR_REQUIRED_ARG_MISSING },	/* Destination address required */
-		{ EDQUOT,			ERROR_DISK_FULL },				/* Disc quota exceeded */
-		{ EEXIST,			ERROR_OBJECT_EXISTS },			/* File exists */
-		{ EFAULT,			ERROR_BAD_NUMBER },				/* Bad address */
-		{ EFBIG,			ERROR_OBJECT_IN_USE },			/* File too large */
-		{ EHOSTDOWN,		ERROR_DIR_NOT_FOUND },			/* Host is down */
-		{ EHOSTUNREACH,		ERROR_DIR_NOT_FOUND },			/* No route to host */
-		{ EINTR,			ERROR_BREAK },					/* Interrupted system call */
-		{ EINVAL,			ERROR_BAD_NUMBER },				/* Invalid argument */
-		{ EIO,				ERROR_OBJECT_IN_USE },			/* Input/output error */
-		{ EISCONN,			ERROR_OBJECT_IN_USE },			/* Socket is already connected */
-		{ EISDIR,			ERROR_OBJECT_WRONG_TYPE },		/* Is a directory */
-		{ ELOOP,			ERROR_TOO_MANY_LEVELS },		/* Too many levels of symbolic links */
-		{ EMFILE,			ERROR_NO_FREE_STORE },			/* Too many open files */
-		{ EMLINK,			ERROR_TOO_MANY_LEVELS },		/* Too many links */
-		{ EMSGSIZE,			ERROR_LINE_TOO_LONG },			/* Message too long */
-		{ ENAMETOOLONG,		ERROR_LINE_TOO_LONG },			/* File name too long */
-		{ ENETDOWN,			ERROR_DIR_NOT_FOUND },			/* Network is down */
-		{ ENETRESET,		ERROR_DIR_NOT_FOUND },			/* Network dropped connection on reset */
-		{ ENETUNREACH,		ERROR_DIR_NOT_FOUND },			/* Network is unreachable */
-		{ ENFILE,			ERROR_NO_FREE_STORE },			/* Too many open files in system */
-		{ ENOBUFS,			ERROR_BUFFER_OVERFLOW },		/* No buffer space available */
-		{ ENODEV,			ERROR_OBJECT_WRONG_TYPE },		/* Operation not supported by device */
-		{ ENOENT,			ERROR_OBJECT_NOT_FOUND },		/* No such file or directory */
-		{ ENOLCK,			ERROR_NOT_IMPLEMENTED },		/* no locks available */
-		{ ENOMEM,			ERROR_NO_FREE_STORE },			/* Cannot allocate memory */
-		{ ENOPROTOOPT,		ERROR_NOT_IMPLEMENTED },		/* Protocol not available */
-		{ ENOSPC,			ERROR_DISK_FULL },				/* No space left on device */
-		{ ENOTBLK,			ERROR_OBJECT_WRONG_TYPE },		/* Block device required */
-		{ ENOTCONN,			ERROR_OBJECT_WRONG_TYPE },		/* Socket is not connected */
-		{ ENOTDIR,			ERROR_OBJECT_WRONG_TYPE },		/* Not a directory */
-		{ ENOTEMPTY,		ERROR_DIRECTORY_NOT_EMPTY },	/* Directory not empty */
-		{ ENOTSOCK,			ERROR_OBJECT_WRONG_TYPE },		/* Socket operation on non-socket */
-		{ ENXIO,			ERROR_OBJECT_NOT_FOUND },		/* No such device or address */
-		{ EOPNOTSUPP,		ERROR_NOT_IMPLEMENTED },		/* Operation not supported */
-		{ EPERM,			ERROR_READ_PROTECTED },			/* Operation not permitted */
-		{ EPFNOSUPPORT,		ERROR_NOT_IMPLEMENTED },		/* Protocol family not supported */
-		{ EPROCLIM,			ERROR_TASK_TABLE_FULL },		/* Too many processes */
-		{ EPROTONOSUPPORT,	ERROR_NOT_IMPLEMENTED },		/* Protocol not supported */
-		{ EPROTOTYPE,		ERROR_BAD_TEMPLATE },			/* Protocol wrong type for socket */
-		{ ERANGE,			ERROR_BAD_NUMBER },				/* Numerical result out of range */
-		{ EROFS,			ERROR_WRITE_PROTECTED },		/* Read-only file system */
-		{ ESHUTDOWN,		ERROR_INVALID_LOCK },			/* Can't send after socket shutdown */
-		{ ESOCKTNOSUPPORT,	ERROR_NOT_IMPLEMENTED },		/* Socket type not supported */
-		{ ESPIPE,			ERROR_SEEK_ERROR },				/* Illegal seek */
-		{ ESRCH,			ERROR_OBJECT_NOT_FOUND },		/* No such process */
-		{ ETXTBSY,			ERROR_OBJECT_IN_USE },			/* Text file busy */
-		{ EUSERS,			ERROR_TASK_TABLE_FULL },		/* Too many users */
-		{ EXDEV,			ERROR_NOT_IMPLEMENTED },		/* Cross-device link */
+	static const S32 map_posix_to_amigados[][2]
+		= { { E2BIG, ERROR_TOO_MANY_ARGS },				  /* Argument list too long */
+			{ EACCES, ERROR_READ_PROTECTED },			  /* Permission denied */
+			{ EADDRINUSE, ERROR_OBJECT_IN_USE },		  /* Address already in use */
+			{ EADDRNOTAVAIL, ERROR_DIR_NOT_FOUND },		  /* Can't assign requested address */
+			{ EAFNOSUPPORT, ERROR_NOT_IMPLEMENTED },	  /* Address family not supported by protocol family */
+			{ EAGAIN, ERROR_LOCK_TIMEOUT },				  /* Resource temporarily unavailable */
+			{ EBADF, ERROR_INVALID_LOCK },				  /* Bad file descriptor */
+			{ EBUSY, ERROR_OBJECT_IN_USE },				  /* Device busy */
+			{ ECONNABORTED, ERROR_DIR_NOT_FOUND },		  /* Software caused connection abort */
+			{ ECONNREFUSED, ERROR_OBJECT_IN_USE },		  /* Connection refused */
+			{ ECONNRESET, ERROR_DIR_NOT_FOUND },		  /* Connection reset by peer */
+			{ EDEADLK, ERROR_READ_PROTECTED },			  /* Resource deadlock avoided */
+			{ EDESTADDRREQ, ERROR_REQUIRED_ARG_MISSING }, /* Destination address required */
+			{ EDQUOT, ERROR_DISK_FULL },				  /* Disc quota exceeded */
+			{ EEXIST, ERROR_OBJECT_EXISTS },			  /* File exists */
+			{ EFAULT, ERROR_BAD_NUMBER },				  /* Bad address */
+			{ EFBIG, ERROR_OBJECT_IN_USE },				  /* File too large */
+			{ EHOSTDOWN, ERROR_DIR_NOT_FOUND },			  /* Host is down */
+			{ EHOSTUNREACH, ERROR_DIR_NOT_FOUND },		  /* No route to host */
+			{ EINTR, ERROR_BREAK },						  /* Interrupted system call */
+			{ EINVAL, ERROR_BAD_NUMBER },				  /* Invalid argument */
+			{ EIO, ERROR_OBJECT_IN_USE },				  /* Input/output error */
+			{ EISCONN, ERROR_OBJECT_IN_USE },			  /* Socket is already connected */
+			{ EISDIR, ERROR_OBJECT_WRONG_TYPE },		  /* Is a directory */
+			{ ELOOP, ERROR_TOO_MANY_LEVELS },			  /* Too many levels of symbolic links */
+			{ EMFILE, ERROR_NO_FREE_STORE },			  /* Too many open files */
+			{ EMLINK, ERROR_TOO_MANY_LEVELS },			  /* Too many links */
+			{ EMSGSIZE, ERROR_LINE_TOO_LONG },			  /* Message too long */
+			{ ENAMETOOLONG, ERROR_LINE_TOO_LONG },		  /* File name too long */
+			{ ENETDOWN, ERROR_DIR_NOT_FOUND },			  /* Network is down */
+			{ ENETRESET, ERROR_DIR_NOT_FOUND },			  /* Network dropped connection on reset */
+			{ ENETUNREACH, ERROR_DIR_NOT_FOUND },		  /* Network is unreachable */
+			{ ENFILE, ERROR_NO_FREE_STORE },			  /* Too many open files in system */
+			{ ENOBUFS, ERROR_BUFFER_OVERFLOW },			  /* No buffer space available */
+			{ ENODEV, ERROR_OBJECT_WRONG_TYPE },		  /* Operation not supported by device */
+			{ ENOENT, ERROR_OBJECT_NOT_FOUND },			  /* No such file or directory */
+			{ ENOLCK, ERROR_NOT_IMPLEMENTED },			  /* no locks available */
+			{ ENOMEM, ERROR_NO_FREE_STORE },			  /* Cannot allocate memory */
+			{ ENOPROTOOPT, ERROR_NOT_IMPLEMENTED },		  /* Protocol not available */
+			{ ENOSPC, ERROR_DISK_FULL },				  /* No space left on device */
+			{ ENOTBLK, ERROR_OBJECT_WRONG_TYPE },		  /* Block device required */
+			{ ENOTCONN, ERROR_OBJECT_WRONG_TYPE },		  /* Socket is not connected */
+			{ ENOTDIR, ERROR_OBJECT_WRONG_TYPE },		  /* Not a directory */
+			{ ENOTEMPTY, ERROR_DIRECTORY_NOT_EMPTY },	  /* Directory not empty */
+			{ ENOTSOCK, ERROR_OBJECT_WRONG_TYPE },		  /* Socket operation on non-socket */
+			{ ENXIO, ERROR_OBJECT_NOT_FOUND },			  /* No such device or address */
+			{ EOPNOTSUPP, ERROR_NOT_IMPLEMENTED },		  /* Operation not supported */
+			{ EPERM, ERROR_READ_PROTECTED },			  /* Operation not permitted */
+			{ EPFNOSUPPORT, ERROR_NOT_IMPLEMENTED },	  /* Protocol family not supported */
+			{ EPROCLIM, ERROR_TASK_TABLE_FULL },		  /* Too many processes */
+			{ EPROTONOSUPPORT, ERROR_NOT_IMPLEMENTED },	  /* Protocol not supported */
+			{ EPROTOTYPE, ERROR_BAD_TEMPLATE },			  /* Protocol wrong type for socket */
+			{ ERANGE, ERROR_BAD_NUMBER },				  /* Numerical result out of range */
+			{ EROFS, ERROR_WRITE_PROTECTED },			  /* Read-only file system */
+			{ ESHUTDOWN, ERROR_INVALID_LOCK },			  /* Can't send after socket shutdown */
+			{ ESOCKTNOSUPPORT, ERROR_NOT_IMPLEMENTED },	  /* Socket type not supported */
+			{ ESPIPE, ERROR_SEEK_ERROR },				  /* Illegal seek */
+			{ ESRCH, ERROR_OBJECT_NOT_FOUND },			  /* No such process */
+			{ ETXTBSY, ERROR_OBJECT_IN_USE },			  /* Text file busy */
+			{ EUSERS, ERROR_TASK_TABLE_FULL },			  /* Too many users */
+			{ EXDEV, ERROR_NOT_IMPLEMENTED },			  /* Cross-device link */
 
-		{ error_invalid_netbios_session,		ERROR_BUFFER_OVERFLOW },
-		{ error_message_exceeds_buffer_size,	ERROR_BUFFER_OVERFLOW },
-		{ error_invalid_buffer_format,			ERROR_BAD_NUMBER },
-		{ error_data_exceeds_buffer_size,		ERROR_BUFFER_OVERFLOW },
-		{ error_invalid_parameter_size,			ERROR_BAD_NUMBER },
-		{ error_server_setup_incomplete,		ERROR_INVALID_COMPONENT_NAME },
-		{ error_server_connection_invalid,		ERROR_INVALID_COMPONENT_NAME },
-		{ error_smb_message_signature_missing,	ERROR_BAD_STREAM_NAME },
-		{ error_smb_message_too_short,			ERROR_BAD_STREAM_NAME },
-		{ error_smb_message_invalid_command,	ERROR_BAD_STREAM_NAME },
-		{ error_smb_message_invalid_word_count,	ERROR_BAD_STREAM_NAME },
-		{ error_smb_message_invalid_byte_count,	ERROR_BAD_STREAM_NAME },
-		{ error_looping_in_find_next,			ERROR_TOO_MANY_LEVELS },
-		{ error_invalid_directory_size,			ERROR_BAD_NUMBER },
-		{ error_session_request_failed,			ERROR_INVALID_COMPONENT_NAME },
-		{ error_unsupported_dialect,			ERROR_BAD_NUMBER },
+			{ error_invalid_netbios_session, ERROR_BUFFER_OVERFLOW },
+			{ error_message_exceeds_buffer_size, ERROR_BUFFER_OVERFLOW },
+			{ error_invalid_buffer_format, ERROR_BAD_NUMBER },
+			{ error_data_exceeds_buffer_size, ERROR_BUFFER_OVERFLOW },
+			{ error_invalid_parameter_size, ERROR_BAD_NUMBER },
+			{ error_server_setup_incomplete, ERROR_INVALID_COMPONENT_NAME },
+			{ error_server_connection_invalid, ERROR_INVALID_COMPONENT_NAME },
+			{ error_smb_message_signature_missing, ERROR_BAD_STREAM_NAME },
+			{ error_smb_message_too_short, ERROR_BAD_STREAM_NAME },
+			{ error_smb_message_invalid_command, ERROR_BAD_STREAM_NAME },
+			{ error_smb_message_invalid_word_count, ERROR_BAD_STREAM_NAME },
+			{ error_smb_message_invalid_byte_count, ERROR_BAD_STREAM_NAME },
+			{ error_looping_in_find_next, ERROR_TOO_MANY_LEVELS },
+			{ error_invalid_directory_size, ERROR_BAD_NUMBER },
+			{ error_session_request_failed, ERROR_INVALID_COMPONENT_NAME },
+			{ error_unsupported_dialect, ERROR_BAD_NUMBER },
 
-		{ -1, -1 }
-	};
+			{ -1, -1 } };
 
-	#if DEBUG
-	int original_error = error;
-	#endif /* DEBUG */
+#if DEBUG
+	S32 original_error = error;
+#endif /* DEBUG */
 
-	LONG result = ERROR_ACTION_NOT_KNOWN;
-	int i;
+	S32 result = ERROR_ACTION_NOT_KNOWN;
+	S32 i;
 
-	ENTER();
+	ENTER ();
 
 	/* Try our best to translate the SMB error class and code into a POSIX
 	 * error code...
 	 */
-	if(error == error_check_smb_error)
+	if ( error == error_check_smb_error )
 	{
-		int error_class	= ((struct smb_server *)ServerData)->rcls;
-		int error_code	= ((struct smb_server *)ServerData)->err;
+		S32 error_class = ( (struct smb_server *)ServerData )->rcls;
+		S32 error_code	= ( (struct smb_server *)ServerData )->err;
 
-		error = smb_errno(error_class, error_code);
+		error = smb_errno ( error_class, error_code );
 	}
 
-	for(i = 0 ; map_posix_to_amigados[i][0] != -1 ; i++)
+	for ( i = 0; map_posix_to_amigados[i][0] != -1; i++ )
 	{
-		if(map_posix_to_amigados[i][0] == error)
+		if ( map_posix_to_amigados[i][0] == error )
 		{
 			result = map_posix_to_amigados[i][1];
 			break;
 		}
 	}
 
-	#if DEBUG
+#if DEBUG
 	{
-		TEXT amigados_error_text[256];
+		char amigados_error_text[256];
 
-		Fault(result,NULL,amigados_error_text,sizeof(amigados_error_text));
+		Fault ( result, NULL, amigados_error_text, sizeof ( amigados_error_text ) );
 
-		if(original_error == error_check_smb_error)
+		if ( original_error == error_check_smb_error )
 		{
-			int error_class	= ((struct smb_server *)ServerData)->rcls;
-			int error_code	= ((struct smb_server *)ServerData)->err;
-			char * smb_class_name;
-			char * smb_code_text;
+			S32 error_class = ( (struct smb_server *)ServerData )->rcls;
+			S32 error_code	= ( (struct smb_server *)ServerData )->err;
+			STR smb_class_name;
+			STR smb_code_text;
 
-			smb_translate_error_class_and_code(error_class,error_code,&smb_class_name,&smb_code_text);
+			smb_translate_error_class_and_code ( error_class, error_code, &smb_class_name, &smb_code_text );
 
-			D(("Translated SMB %ld/%ld (%s/%s) -> POSIX %ld (%s) -> AmigaDOS error %ld (%s)", error_class, error_code, smb_class_name, smb_code_text, error, posix_strerror(error), result, amigados_error_text));
+			D ( ( "Translated SMB %ld/%ld (%s/%s) -> POSIX %ld (%s) -> AmigaDOS error %ld (%s)", error_class, error_code,
+				  smb_class_name, smb_code_text, error, posix_strerror ( error ), result, amigados_error_text ) );
 		}
 		else
 		{
-			D(("Translated POSIX %ld (%s) -> AmigaDOS error %ld (%s)", error, posix_strerror(error), result, amigados_error_text));
+			D ( ( "Translated POSIX %ld (%s) -> AmigaDOS error %ld (%s)", error, posix_strerror ( error ), result,
+				  amigados_error_text ) );
 		}
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
@@ -3809,27 +3742,27 @@ map_errno_to_ioerr(int error)
  * not too long and does not contain unprintable/unsuitable characters.
  */
 static BOOL
-is_valid_device_name(const TEXT * name, int len)
+is_valid_device_name ( CONST_STR name, S32 len )
 {
 	BOOL result = FALSE;
-	int i, c;
+	S32	 i, c;
 
-	if(len <= 0 || len > 255)
+	if ( len <= 0 || len > 255 )
 		goto out;
 
-	for(i = 0 ; i < len ; i++)
+	for ( i = 0; i < len; i++ )
 	{
 		c = name[i];
 
-		if(c == '/' || c == ':' || (c < ' ' && c != '\t') || (128 <= c && c < 160))
+		if ( c == '/' || c == ':' || ( c < ' ' && c != '\t' ) || ( 128 <= c && c < 160 ) )
 			goto out;
 	}
 
 	result = TRUE;
 
- out:
+out:
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -3842,19 +3775,19 @@ is_valid_device_name(const TEXT * name, int len)
  * Returns ERROR_INVALID_COMPONENT_NAME if the name is
  * unsuitable, 0 otherwise.
  */
-static int
-validate_amigados_file_name(const TEXT * name,int len)
+static S32
+validate_amigados_file_name ( CONST_STR name, S32 len )
 {
-	int error = ERROR_INVALID_COMPONENT_NAME;
-	int i, c;
+	S32 error = ERROR_INVALID_COMPONENT_NAME;
+	S32 i, c;
 
-	if(len <= 0 || len > 255)
+	if ( len <= 0 || len > 255 )
 		goto out;
 
-	if(MaxNameLen > 0 && len > MaxNameLen)
+	if ( MaxNameLen > 0 && len > MaxNameLen )
 		goto out;
 
-	for(i = 0 ; i < len ; i++)
+	for ( i = 0; i < len; i++ )
 	{
 		c = name[i];
 
@@ -3862,15 +3795,15 @@ validate_amigados_file_name(const TEXT * name,int len)
 		 * the characters reserved by the file system which
 		 * should not appear in a file/directory name.
 		 */
-		if(c == '/' || c == ':' || c == SMB_PATH_SEPARATOR || (c < ' ' && c != '\t') || (128 <= c && c < 160))
+		if ( c == '/' || c == ':' || c == SMB_PATH_SEPARATOR || ( c < ' ' && c != '\t' ) || ( 128 <= c && c < 160 ) )
 			goto out;
 	}
 
 	error = OK;
 
- out:
+out:
 
-	return(error);
+	return ( error );
 }
 
 /****************************************************************************/
@@ -3882,19 +3815,19 @@ validate_amigados_file_name(const TEXT * name,int len)
  * to be processed any time soon.
  */
 static void
-reject_all_pending_packets(struct MsgPort * port)
+reject_all_pending_packets ( struct MsgPort * port )
 {
 	struct DosPacket * dp;
-	struct Message * mn;
-	LONG result;
+	struct Message *   mn;
+	S32				   result;
 
-	while((mn = GetMsg(port)) != NULL)
+	while ( ( mn = GetMsg ( port ) ) != NULL )
 	{
-		SHOWMSG("returning pending packet");
+		SHOWMSG ( "returning pending packet" );
 
 		dp = (struct DosPacket *)mn->mn_Node.ln_Name;
 
-		switch(dp->dp_Action)
+		switch ( dp->dp_Action )
 		{
 			case ACTION_READ_LINK:
 			case ACTION_SEEK:
@@ -3911,7 +3844,7 @@ reject_all_pending_packets(struct MsgPort * port)
 				break;
 		}
 
-		ReplyPkt(dp,result,ERROR_ACTION_NOT_KNOWN);
+		ReplyPkt ( dp, result, ERROR_ACTION_NOT_KNOWN );
 	}
 }
 
@@ -3921,281 +3854,281 @@ reject_all_pending_packets(struct MsgPort * port)
  * this function can fail!
  */
 static BOOL
-really_remove_dosentry(struct DosList * entry)
+really_remove_dosentry ( struct DosList * entry )
 {
 	struct MsgPort * port;
 	struct DosList * dl;
-	BOOL success = FALSE;
-	int kind,i;
+	BOOL			 success = FALSE;
+	S32				 kind, i;
 
-	ENTER();
+	ENTER ();
 
-	if(entry->dol_Type == DLT_DEVICE)
+	if ( entry->dol_Type == DLT_DEVICE )
 	{
-		D(("removing '%b' (device)", entry->dol_Name));
+		D ( ( "removing '%b' (device)", entry->dol_Name ) );
 		kind = LDF_DEVICES;
 	}
 	else
 	{
-		D(("removing '%b' (volume)", entry->dol_Name));
+		D ( ( "removing '%b' (volume)", entry->dol_Name ) );
 		kind = LDF_VOLUMES;
 	}
 
 	port = entry->dol_Task;
 
-	for(i = 0 ; i < 100 ; i++)
+	for ( i = 0; i < 100; i++ )
 	{
-		dl = AttemptLockDosList(LDF_WRITE|kind);
+		dl = AttemptLockDosList ( LDF_WRITE | kind );
 
 		/* Workaround for dos.library bug present in
 		 * Kickstart 2.0 through Kickstart 3.0.
 		 */
-		if(((ULONG)dl) == 1)
+		if ( ( (U32)dl ) == 1 )
 			dl = NULL;
 
-		if(dl != NULL)
+		if ( dl != NULL )
 		{
-			D(("doslist is locked; removing '%b' for good", entry->dol_Name));
+			D ( ( "doslist is locked; removing '%b' for good", entry->dol_Name ) );
 
-			RemDosEntry(entry);
+			RemDosEntry ( entry );
 
-			UnLockDosList(LDF_WRITE|kind);
+			UnLockDosList ( LDF_WRITE | kind );
 
 			success = TRUE;
 
 			break;
 		}
 
-		reject_all_pending_packets(port);
+		reject_all_pending_packets ( port );
 
-		PROFILE_OFF();
+		PROFILE_OFF ();
 
-		Delay(TICKS_PER_SECOND / 10);
+		Delay ( TICKS_PER_SECOND / 10 );
 
-		PROFILE_ON();
+		PROFILE_ON ();
 	}
 
-	if(NO success)
-		SHOWMSG("that didn't work");
+	if ( NO success )
+		SHOWMSG ( "that didn't work" );
 
-	RETURN(success);
-	return(success);
+	RETURN ( success );
+	return ( success );
 }
 
 /****************************************************************************/
 
 /* Release all resources allocated by the setup() routine. */
 static void
-cleanup(void)
+cleanup ( void )
 {
 	BOOL send_disk_change = FALSE;
 
-	ENTER();
+	ENTER ();
 
-	PROFILE_OFF();
+	PROFILE_OFF ();
 
 	/* If any errors have cropped up, display them now before
 	 * we call it quits.
 	 */
-	display_error_message_list();
+	display_error_message_list ();
 
-	if(NewProgramName != NULL)
+	if ( NewProgramName != NULL )
 	{
-		FreeVec(NewProgramName);
+		FreeVec ( NewProgramName );
 		NewProgramName = NULL;
 	}
 
-	if(Parameters != NULL)
+	if ( Parameters != NULL )
 	{
-		FreeArgs(Parameters);
+		FreeArgs ( Parameters );
 		Parameters = NULL;
 	}
 
-	if(Icon != NULL)
+	if ( Icon != NULL )
 	{
-		FreeDiskObject(Icon);
+		FreeDiskObject ( Icon );
 		Icon = NULL;
 	}
 
-	if(ServerData != NULL)
+	if ( ServerData != NULL )
 	{
-		smba_disconnect(ServerData);
+		smba_disconnect ( ServerData );
 		ServerData = NULL;
 	}
 
-	if(DeviceNode != NULL)
+	if ( DeviceNode != NULL )
 	{
-		if(DeviceNodeAdded)
+		if ( DeviceNodeAdded )
 		{
-			SHOWMSG("removing the device node");
+			SHOWMSG ( "removing the device node" );
 
-			if(really_remove_dosentry(DeviceNode))
+			if ( really_remove_dosentry ( DeviceNode ) )
 			{
-				SHOWMSG("freeing the device node");
-				FreeDosEntry(DeviceNode);
+				SHOWMSG ( "freeing the device node" );
+				FreeDosEntry ( DeviceNode );
 			}
 			else
 			{
-				SHOWMSG("that didn't work.");
+				SHOWMSG ( "that didn't work." );
 			}
 		}
 		else
 		{
-			FreeDosEntry(DeviceNode);
+			FreeDosEntry ( DeviceNode );
 		}
 
 		DeviceNode = NULL;
 	}
 
-	if(VolumeNode != NULL)
+	if ( VolumeNode != NULL )
 	{
-		if(VolumeNodeAdded)
+		if ( VolumeNodeAdded )
 		{
-			SHOWMSG("removing the volume node");
+			SHOWMSG ( "removing the volume node" );
 
-			if(really_remove_dosentry(VolumeNode))
+			if ( really_remove_dosentry ( VolumeNode ) )
 			{
-				SHOWMSG("freeing the volume node");
-				FreeDosEntry(VolumeNode);
+				SHOWMSG ( "freeing the volume node" );
+				FreeDosEntry ( VolumeNode );
 
 				send_disk_change = TRUE;
 			}
 			else
 			{
-				SHOWMSG("that didn't work.");
+				SHOWMSG ( "that didn't work." );
 			}
 		}
 		else
 		{
-			FreeDosEntry(VolumeNode);
+			FreeDosEntry ( VolumeNode );
 		}
 
 		VolumeNode = NULL;
 	}
 
-	if(FileSystemPort != NULL)
+	if ( FileSystemPort != NULL )
 	{
-		SHOWMSG("returning all pending packets");
+		SHOWMSG ( "returning all pending packets" );
 
 		/* Return all queued packets; there should be none, though. */
-		reject_all_pending_packets(FileSystemPort);
+		reject_all_pending_packets ( FileSystemPort );
 
-		SHOWMSG("done");
+		SHOWMSG ( "done" );
 
-		DeleteMsgPort(FileSystemPort);
+		FreeSysObject ( ASOT_PORT, FileSystemPort );
 		FileSystemPort = NULL;
 	}
 
-	if(WBStartup == NULL && send_disk_change)
+	if ( WBStartup == NULL && send_disk_change )
 	{
-		SHOWMSG("sending a disk removed event");
-		send_disk_change_notification(IECLASS_DISKREMOVED);
+		SHOWMSG ( "sending a disk removed event" );
+		send_disk_change_notification ( IECLASS_DISKREMOVED );
 	}
 
-	SHOWMSG("closing libraries and devices...");
+	SHOWMSG ( "closing libraries and devices..." );
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		if(ITimer != NULL)
+		if ( ITimer != NULL )
 		{
-			DropInterface((struct Interface *)ITimer);
+			DropInterface ( (struct Interface *)ITimer );
 			ITimer = NULL;
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	if(TimerRequest != NULL)
+	if ( TimerRequest != NULL )
 	{
-		if(TimerTicking)
+		if ( TimerTicking )
 		{
-			if(CheckIO((struct IORequest *)TimerRequest) == NULL)
-				AbortIO((struct IORequest *)TimerRequest);
+			if ( CheckIO ( (struct IORequest *)TimerRequest ) == NULL )
+				AbortIO ( (struct IORequest *)TimerRequest );
 
-			WaitIO((struct IORequest *)TimerRequest);
+			WaitIO ( (struct IORequest *)TimerRequest );
 			TimerTicking = FALSE;
 		}
 
-		if(TimerRequest->tr_node.io_Device != NULL)
-			CloseDevice((struct IORequest *)TimerRequest);
+		if ( TimerRequest->tr_node.io_Device != NULL )
+			CloseDevice ( (struct IORequest *)TimerRequest );
 
-		DeleteIORequest((struct IORequest *)TimerRequest);
+		FreeSysObject ( ASOT_IOREQUEST, TimerRequest );
 		TimerRequest = NULL;
 	}
 
-	if(TimerPort != NULL)
-		DeleteMsgPort(TimerPort);
+	if ( TimerPort != NULL )
+		FreeSysObject ( ASOT_PORT, TimerPort );
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		if(ISocket != NULL)
+		if ( ISocket != NULL )
 		{
-			DropInterface((struct Interface *)ISocket);
+			DropInterface ( (struct Interface *)ISocket );
 			ISocket = NULL;
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	if(SocketBase != NULL)
+	if ( SocketBase != NULL )
 	{
-		CloseLibrary(SocketBase);
+		CloseLibrary ( SocketBase );
 		SocketBase = NULL;
 	}
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		if(IIcon != NULL)
+		if ( IIcon != NULL )
 		{
-			DropInterface((struct Interface *)IIcon);
+			DropInterface ( (struct Interface *)IIcon );
 			IIcon = NULL;
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	if(IconBase != NULL)
+	if ( IconBase != NULL )
 	{
-		CloseLibrary(IconBase);
+		CloseLibrary ( IconBase );
 		IconBase = NULL;
 	}
 
-	if(Locale != NULL)
+	if ( Locale != NULL )
 	{
-		CloseLocale(Locale);
+		CloseLocale ( Locale );
 		Locale = NULL;
 	}
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		if(ILocale != NULL)
+		if ( ILocale != NULL )
 		{
-			DropInterface((struct Interface *)ILocale);
+			DropInterface ( (struct Interface *)ILocale );
 			ILocale = NULL;
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	if(LocaleBase != NULL)
+	if ( LocaleBase != NULL )
 	{
-		CloseLibrary(LocaleBase);
+		CloseLibrary ( LocaleBase );
 		LocaleBase = NULL;
 	}
 
-	PROFILE_ON();
+	PROFILE_ON ();
 
-	LEAVE();
+	LEAVE ();
 }
 
 /*****************************************************************************/
 
 #ifdef USE_SPLAY_TREE
 
-static int
+static S32
 compare_file_or_lock_by_name ( const splay_key_t a, const splay_key_t b )
 {
 	return ( compare_names ( a, b ) );
 }
 
 /* The address trees order object pointers by their numeric addresses. */
-static int
+static S32
 compare_file_or_lock_by_address ( const splay_key_t a, const splay_key_t b )
 {
 	uintptr_t address_a;
@@ -4213,289 +4146,242 @@ compare_file_or_lock_by_address ( const splay_key_t a, const splay_key_t b )
 
 /* Allocate all the necessary resources to get going. */
 static BOOL
-setup(
-	const TEXT *	program_name,
-	const TEXT *	service,
-	const TEXT *	workgroup,
-	STRPTR			username,
-	STRPTR			opt_password,
-	BOOL			opt_change_username_case,
-	BOOL			opt_change_password_case,
-	const TEXT *	opt_clientname,
-	const TEXT *	opt_servername,
-	int				opt_cachesize,
-	int				opt_cache_tables,
-	int				opt_max_transmit,
-	int				opt_timeout,
-	LONG *			opt_time_zone_offset,
-	LONG *			opt_dst_offset,
-	BOOL			opt_raw_smb,
-	BOOL			opt_unicode,
-	BOOL			opt_prefer_core_protocol,
-	BOOL			opt_session_setup_delay_unicode,
-	BOOL			opt_write_behind,
-	int				opt_smb_request_write_threshold,
-	int				opt_smb_request_read_threshold,
-	BOOL			opt_scatter_gather,
-	BOOL			opt_tcp_no_delay,
-	int				opt_socket_receive_buffer_size,
-	int				opt_socket_send_buffer_size,
-	const TEXT *	device_name,
-	const TEXT *	volume_name,
-	BOOL			opt_add_volume,
-	const TEXT *	translation_file)
+setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR username, STR opt_password,
+		BOOL opt_change_username_case, BOOL opt_change_password_case, CONST_STR opt_clientname, CONST_STR opt_servername,
+		S32 opt_cachesize, S32 opt_cache_tables, S32 opt_max_transmit, S32 opt_timeout, LONG * opt_time_zone_offset,
+		LONG * opt_dst_offset, BOOL opt_raw_smb, BOOL opt_unicode, BOOL opt_prefer_core_protocol,
+		BOOL opt_session_setup_delay_unicode, BOOL opt_write_behind, S32 opt_smb_request_write_threshold,
+		S32 opt_smb_request_read_threshold, BOOL opt_scatter_gather, BOOL opt_tcp_no_delay, S32 opt_socket_receive_buffer_size,
+		S32 opt_socket_send_buffer_size, CONST_STR device_name, CONST_STR volume_name, BOOL opt_add_volume,
+		CONST_STR translation_file )
 {
-	BOOL result = FALSE;
-	struct DosList * dl;
-	int error = 0;
-	int smb_error_class = 0, smb_error = 0;
-	const TEXT * actual_volume_name;
-	int actual_volume_name_len;
-	TEXT name[MAX_FILENAME_LEN+1];
+	BOOL					  result = FALSE;
+	struct DosList *		  dl;
+	S32						  error			  = 0;
+	S32						  smb_error_class = 0, smb_error = 0;
+	CONST_STR				  actual_volume_name;
+	S32						  actual_volume_name_len;
+	char					  name[MAX_FILENAME_LEN + 1];
 	smba_connect_parameters_t par;
-	BOOL device_exists = FALSE;
-	int len,i;
+	BOOL					  device_exists = FALSE;
+	S32						  len, i;
 
-	ENTER();
+	ENTER ();
 
-	PROFILE_OFF();
+	PROFILE_OFF ();
 
-	NewList((struct List *)&FileList);
-	NewList((struct List *)&LockList);
+	NewList ( (struct List *)&FileList );
+	NewList ( (struct List *)&LockList );
 
-	#ifdef USE_SPLAY_TREE
+#ifdef USE_SPLAY_TREE
 	{
 		/* File names may not be unique. */
-		splay_tree_init(&FileNameTree, compare_file_or_lock_by_name);
+		splay_tree_init ( &FileNameTree, compare_file_or_lock_by_name );
 		FileNameTree.st_allow_duplicates = TRUE;
 
-		splay_tree_init(&FileAddressTree, compare_file_or_lock_by_address);
+		splay_tree_init ( &FileAddressTree, compare_file_or_lock_by_address );
 
 		/* Lock names may not be unique. */
-		splay_tree_init(&LockNameTree, compare_file_or_lock_by_name);
+		splay_tree_init ( &LockNameTree, compare_file_or_lock_by_name );
 		LockNameTree.st_allow_duplicates = TRUE;
 
-		splay_tree_init(&LockAddressTree, compare_file_or_lock_by_address);
+		splay_tree_init ( &LockAddressTree, compare_file_or_lock_by_address );
 	}
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 
-	LocaleBase = OpenLibrary("locale.library",38);
+	LocaleBase = OpenLibrary ( "locale.library", 38 );
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		if(LocaleBase != NULL)
+		if ( LocaleBase != NULL )
 		{
-			ILocale = (struct LocaleIFace *)GetInterface(LocaleBase, "main", 1, 0);
-			if(ILocale == NULL)
+			ILocale = (struct LocaleIFace *)GetInterface ( LocaleBase, "main", 1, 0 );
+			if ( ILocale == NULL )
 			{
-				CloseLibrary(LocaleBase);
+				CloseLibrary ( LocaleBase );
 				LocaleBase = NULL;
 			}
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
 	/* We cache the default locale: the GMT offset value may change over time. */
-	if(LocaleBase != NULL)
-		Locale = OpenLocale(NULL);
+	if ( LocaleBase != NULL )
+		Locale = OpenLocale ( NULL );
 
-	if(opt_time_zone_offset != NULL)
+	if ( opt_time_zone_offset != NULL )
 	{
-		TimeZoneOffset			= -(*opt_time_zone_offset);
-		OverrideLocaleTimeZone	= TRUE;
+		TimeZoneOffset		   = -( *opt_time_zone_offset );
+		OverrideLocaleTimeZone = TRUE;
 
-		SHOWVALUE(TimeZoneOffset);
+		SHOWVALUE ( TimeZoneOffset );
 	}
 	else
 	{
-		if(Locale != NULL)
-			SHOWVALUE(Locale->loc_GMTOffset);
+		if ( Locale != NULL )
+			SHOWVALUE ( Locale->loc_GMTOffset );
 	}
 
-	if(opt_dst_offset != NULL)
+	if ( opt_dst_offset != NULL )
 	{
-		DSTOffset = -60 * (*opt_dst_offset);
+		DSTOffset = -60 * ( *opt_dst_offset );
 
-		SHOWVALUE(DSTOffset);
+		SHOWVALUE ( DSTOffset );
 	}
 
-	TimerPort = CreateMsgPort();
-	if(TimerPort != NULL)
-		TimerRequest = (struct timerequest *)CreateIORequest(TimerPort, sizeof(*TimerRequest));
+	TimerPort = AllocSysObjectTags ( ASOT_PORT, ASOPORT_AllocSig, TRUE, TAG_END );
+	if ( TimerPort != NULL )
+		TimerRequest
+			= AllocSysObjectTags ( ASOT_IOREQUEST, ASOIOR_Size, sizeof ( *TimerRequest ), ASOIOR_ReplyPort, TimerPort, TAG_END );
 
-	if(TimerRequest == NULL || OpenDevice(TIMERNAME,UNIT_VBLANK,(struct IORequest *)TimerRequest,0) != OK)
+	if ( TimerRequest == NULL || OpenDevice ( TIMERNAME, UNIT_VBLANK, (struct IORequest *)TimerRequest, 0 ) != OK )
 	{
-		report_error("Could not open 'timer.device'.");
+		report_error ( "Could not open 'timer.device'." );
 		goto out;
 	}
 
 	TimerBase = (struct Library *)TimerRequest->tr_node.io_Device;
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		ASSERT(TimerBase != NULL);
+		ASSERT ( TimerBase != NULL );
 
-		ITimer = (struct TimerIFace *)GetInterface(TimerBase, "main", 1, 0);
-		if(ITimer == NULL)
+		ITimer = (struct TimerIFace *)GetInterface ( TimerBase, "main", 1, 0 );
+		if ( ITimer == NULL )
 		{
-			report_error("Could not open 'timer.device'.");
+			report_error ( "Could not open 'timer.device'." );
 			goto out;
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	SocketBase = OpenLibrary("bsdsocket.library",3);
+	SocketBase = OpenLibrary ( "bsdsocket.library", 3 );
 
-	#if defined(__amigaos4__)
+#if defined( __amigaos4__ )
 	{
-		if(SocketBase != NULL)
+		if ( SocketBase != NULL )
 		{
-			ISocket = (struct SocketIFace *)GetInterface(SocketBase, "main", 1, 0);
-			if(ISocket == NULL)
+			ISocket = (struct SocketIFace *)GetInterface ( SocketBase, "main", 1, 0 );
+			if ( ISocket == NULL )
 			{
-				CloseLibrary(SocketBase);
+				CloseLibrary ( SocketBase );
 				SocketBase = NULL;
 			}
 		}
 	}
-	#endif /* __amigaos4__ */
+#endif /* __amigaos4__ */
 
-	if(SocketBase == NULL)
+	if ( SocketBase == NULL )
 	{
-		report_error("Could not open 'bsdsocket.library' V3; TCP/IP stack not running?");
+		report_error ( "Could not open 'bsdsocket.library' V3; TCP/IP stack not running?" );
 		goto out;
 	}
 
-	error = SocketBaseTags(
-		SBTM_SETVAL(SBTC_ERRNOPTR(sizeof(errno))),	&errno,
-		SBTM_SETVAL(SBTC_HERRNOLONGPTR),			&h_errno,
-		SBTM_SETVAL(SBTC_LOGTAGPTR),				program_name,
-		SBTM_SETVAL(SBTC_BREAKMASK),				SIGBREAKF_CTRL_C,
-	TAG_END);
+	error = SocketBaseTags ( SBTM_SETVAL ( SBTC_ERRNOPTR ( sizeof ( errno ) ) ), &errno, SBTM_SETVAL ( SBTC_HERRNOLONGPTR ),
+							 &h_errno, SBTM_SETVAL ( SBTC_LOGTAGPTR ), program_name, SBTM_SETVAL ( SBTC_BREAKMASK ),
+							 SIGBREAKF_CTRL_C, TAG_END );
 
-	if(error != OK)
+	if ( error != OK )
 	{
-		report_error("Could not initialize 'bsdsocket.library' (%ld, %s).",error,posix_strerror(error));
+		report_error ( "Could not initialize 'bsdsocket.library' (%ld, %s).", error, posix_strerror ( error ) );
 		goto out;
 	}
 
 	/* Convert the user name into all-uppercase characters? */
-	if(opt_change_username_case)
-		string_toupper(username);
+	if ( opt_change_username_case )
+		string_toupper ( username );
 
 	/* Convert the password into all-uppercase characters? */
-	if(opt_change_password_case)
-		string_toupper(opt_password);
+	if ( opt_change_password_case )
+		string_toupper ( opt_password );
 
 	/* Read the translation file, if possible. */
-	if(translation_file != NULL)
+	if ( translation_file != NULL )
 	{
-		STRPTR msg = NULL;
+		STR	 msg = NULL;
 		BPTR file;
 
 		error = OK;
 
-		D(("using translation file '%s'",translation_file));
+		D ( ( "using translation file '%s'", translation_file ) );
 
-		file = Open(translation_file,MODE_OLDFILE);
-		if(file != ZERO)
+		file = Open ( translation_file, MODE_OLDFILE );
+		if ( file != ZERO )
 		{
-			LONG num_bytes_read = 0;
-			LONG n;
+			S32 num_bytes_read = 0;
+			S32 n;
 
-			n = Read(file,map_amiga_to_smb_name,256);
-			if(n == 256)
+			n = Read ( file, map_amiga_to_smb_name, 256 );
+			if ( n == 256 )
 			{
 				num_bytes_read += n;
 
-				n = Read(file,map_smb_to_amiga_name,256);
-				if(n > 0)
+				n = Read ( file, map_smb_to_amiga_name, 256 );
+				if ( n > 0 )
 					num_bytes_read += n;
 			}
 
-			if(n < 0)
+			if ( n < 0 )
 			{
 				msg = "Could not read translation file";
 
-				error = IoErr();
+				error = IoErr ();
 			}
-			else if (num_bytes_read < 512)
+			else if ( num_bytes_read < 512 )
 			{
 				msg = "Translation file is too short";
 			}
 
-			Close(file);
+			Close ( file );
 		}
 		else
 		{
-			msg = "Could not open translation file";
-			error = IoErr();
+			msg	  = "Could not open translation file";
+			error = IoErr ();
 		}
 
-		if (msg == NULL)
+		if ( msg == NULL )
 		{
 			TranslateNames = TRUE;
 		}
-		else if (error == OK)
+		else if ( error == OK )
 		{
-			report_error("%s '%s'.",msg,translation_file);
+			report_error ( "%s '%s'.", msg, translation_file );
 			goto out;
 		}
 		else
 		{
-			TEXT description[100];
-			STRPTR s;
+			char description[100];
+			STR	 s;
 
-			Fault(error,NULL,description,sizeof(description));
+			Fault ( error, NULL, description, sizeof ( description ) );
 
 			/* Drop the line feed - we don't need it. */
-			s = strchr(description,'\n');
-			if(s != NULL)
-				(*s) = '\0';
+			s = strchr ( description, '\n' );
+			if ( s != NULL )
+				( *s ) = '\0';
 
-			report_error("%s '%s' (%ld, %s).",msg,translation_file,error,description);
+			report_error ( "%s '%s' (%ld, %s).", msg, translation_file, error, description );
 			goto out;
 		}
 	}
 
-	memset(&par,0,sizeof(par));
+	memset ( &par, 0, sizeof ( par ) );
 
-	if(smba_start(
-		service,
-		workgroup,
-		username,
-		opt_password,
-		opt_clientname,
-		opt_servername,
-		opt_cachesize,
-		opt_cache_tables,
-		opt_max_transmit,
-		opt_timeout,
-		opt_raw_smb,
-		opt_unicode,
-		opt_prefer_core_protocol,
-		CaseSensitive,
-		opt_session_setup_delay_unicode,
-		opt_write_behind,
-		opt_smb_request_write_threshold,
-		opt_smb_request_read_threshold,
-		opt_scatter_gather,
-		opt_tcp_no_delay,
-		opt_socket_receive_buffer_size,
-		opt_socket_send_buffer_size,
-		&error,
-		&smb_error_class,
-		&smb_error,
-		&par,
-		&ServerData) < 0)
+	if ( smba_start ( service, workgroup, username, opt_password, opt_clientname, opt_servername, opt_cachesize,
+					  opt_cache_tables, opt_max_transmit, opt_timeout, opt_raw_smb, opt_unicode, opt_prefer_core_protocol,
+					  CaseSensitive, opt_session_setup_delay_unicode, opt_write_behind, opt_smb_request_write_threshold,
+					  opt_smb_request_read_threshold, opt_scatter_gather, opt_tcp_no_delay, opt_socket_receive_buffer_size,
+					  opt_socket_send_buffer_size, &error, &smb_error_class, &smb_error, &par, &ServerData )
+		 < 0 )
 	{
 		goto out;
 	}
 
-	FileSystemPort = CreateMsgPort();
-	if(FileSystemPort == NULL)
+	FileSystemPort = AllocSysObjectTags ( ASOT_PORT, ASOPORT_AllocSig, TRUE, TAG_END );
+	if ( FileSystemPort == NULL )
 	{
-		report_error("Could not create filesystem port.");
+		report_error ( "Could not create filesystem port." );
 		goto out;
 	}
 
@@ -4503,29 +4389,29 @@ setup(
 	 * well-formed, and whether a device of that name
 	 * already exists.
 	 */
-	if(device_name != NULL)
+	if ( device_name != NULL )
 	{
-		len = strlen(device_name);
+		len = strlen ( device_name );
 
 		/* Lose the trailing ':' character, if any. */
-		if(len > 0 && device_name[len-1] == ':')
+		if ( len > 0 && device_name[len - 1] == ':' )
 			len--;
 
-		if(NOT is_valid_device_name(device_name, len))
+		if ( NOT is_valid_device_name ( device_name, len ) )
 		{
-			report_error("Device name '%s' cannot be used with AmigaDOS.",device_name);
+			report_error ( "Device name '%s' cannot be used with AmigaDOS.", device_name );
 			goto out;
 		}
 
-		memcpy(name,device_name,len);
+		memcpy ( name, device_name, len );
 		name[len] = '\0';
 
-		dl = LockDosList(LDF_WRITE|LDF_VOLUMES|LDF_DEVICES);
+		dl = LockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
 
 		/* Does this device name already exist? Note that
 		 * device names must be unique.
 		 */
-		if(FindDosEntry(dl,name,LDF_DEVICES) != NULL)
+		if ( FindDosEntry ( dl, name, LDF_DEVICES ) != NULL )
 			device_exists = TRUE;
 	}
 	/* Otherwise pick a device name of the form SMBFS, SMBFS0..SMBFS99,
@@ -4533,18 +4419,18 @@ setup(
 	 */
 	else
 	{
-		dl = LockDosList(LDF_WRITE|LDF_VOLUMES|LDF_DEVICES);
+		dl = LockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
 
 		/* Try to find a unique device name out of 101 possible options. */
-		for(i = -1 ; i < 100 ; i++)
+		for ( i = -1; i < 100; i++ )
 		{
-			if(i == -1)
-				strlcpy(name,"SMBFS",sizeof(name));
+			if ( i == -1 )
+				strlcpy ( name, "SMBFS", sizeof ( name ) );
 			else
-				LocalSNPrintf(name,sizeof(name),"SMBFS%ld",i);
+				LocalSNPrintf ( name, sizeof ( name ), "SMBFS%ld", i );
 
-			device_exists = (BOOL)(FindDosEntry(dl,name,LDF_DEVICES) != NULL);
-			if(NOT device_exists)
+			device_exists = (BOOL)( FindDosEntry ( dl, name, LDF_DEVICES ) != NULL );
+			if ( NOT device_exists )
 			{
 				device_name = name;
 				break;
@@ -4552,21 +4438,21 @@ setup(
 		}
 	}
 
-	if(device_exists)
+	if ( device_exists )
 	{
-		UnLockDosList(LDF_WRITE|LDF_VOLUMES|LDF_DEVICES);
+		UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
 
-		report_error("Device name '%s:' is already taken.",device_name);
+		report_error ( "Device name '%s:' is already taken.", device_name );
 		goto out;
 	}
 
 	/* Finally, create the device node. */
-	DeviceNode = MakeDosEntry(name,DLT_DEVICE);
-	if(DeviceNode == NULL)
+	DeviceNode = MakeDosEntry ( name, DLT_DEVICE );
+	if ( DeviceNode == NULL )
 	{
-		UnLockDosList(LDF_WRITE|LDF_VOLUMES|LDF_DEVICES);
+		UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
 
-		report_error("Could not create device node.");
+		report_error ( "Could not create device node." );
 		goto out;
 	}
 
@@ -4575,47 +4461,47 @@ setup(
 	/* If requested, add a volume name, using the service
 	 * name as the default value.
 	 */
-	if(opt_add_volume && volume_name == NULL)
+	if ( opt_add_volume && volume_name == NULL )
 		volume_name = par.service;
 
 	/* Examine the volume name; make sure that it is
 	 * well-formed.
 	 */
-	if(volume_name == NULL)
+	if ( volume_name == NULL )
 		actual_volume_name = device_name;
 	else
 		actual_volume_name = volume_name;
 
 	/* Ignore a trailing colon character. */
-	actual_volume_name_len = strlen(actual_volume_name);
-	if(actual_volume_name_len > 0 && actual_volume_name[actual_volume_name_len-1] == ':')
+	actual_volume_name_len = strlen ( actual_volume_name );
+	if ( actual_volume_name_len > 0 && actual_volume_name[actual_volume_name_len - 1] == ':' )
 		actual_volume_name_len--;
 
-	D(("actual volume name = '%s', length = %ld",actual_volume_name,actual_volume_name_len));
+	D ( ( "actual volume name = '%s', length = %ld", actual_volume_name, actual_volume_name_len ) );
 
-	if(NOT is_valid_device_name(actual_volume_name,actual_volume_name_len))
+	if ( NOT is_valid_device_name ( actual_volume_name, actual_volume_name_len ) )
 	{
-		UnLockDosList(LDF_WRITE|LDF_VOLUMES|LDF_DEVICES);
+		UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
 
-		report_error("Volume name '%s' cannot be used with AmigaDOS.",actual_volume_name);
+		report_error ( "Volume name '%s' cannot be used with AmigaDOS.", actual_volume_name );
 		goto out;
 	}
 
 	/* Now, finally, take care of the volume name. */
-	memcpy(name,actual_volume_name,actual_volume_name_len);
+	memcpy ( name, actual_volume_name, actual_volume_name_len );
 	name[actual_volume_name_len] = '\0';
 
-	VolumeNode = MakeDosEntry(name,DLT_VOLUME);
-	if(VolumeNode == NULL)
+	VolumeNode = MakeDosEntry ( name, DLT_VOLUME );
+	if ( VolumeNode == NULL )
 	{
-		UnLockDosList(LDF_WRITE|LDF_VOLUMES|LDF_DEVICES);
+		UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
 
-		report_error("Could not create volume node.");
+		report_error ( "Could not create volume node." );
 		goto out;
 	}
 
 	VolumeNode->dol_Task = FileSystemPort;
-	DateStamp(&VolumeNode->dol_misc.dol_volume.dol_VolumeDate);
+	DateStamp ( &VolumeNode->dol_misc.dol_volume.dol_VolumeDate );
 
 	/* Allow the file system to be identified by looking at the
 	 * contents of the volume node. We put "SMB\0" into the
@@ -4624,9 +4510,9 @@ setup(
 	 */
 	VolumeNode->dol_misc.dol_volume.dol_DiskType = ID_SMB_DISK;
 
-	if(DeviceNode != NULL)
+	if ( DeviceNode != NULL )
 	{
-		AddDosEntry(DeviceNode);
+		AddDosEntry ( DeviceNode );
 
 		DeviceNodeAdded = TRUE;
 	}
@@ -4635,123 +4521,125 @@ setup(
 	 *       system operations safe (e.g. Lock()), but we may
 	 *       not always need to make it visible.
 	 */
-	if(volume_name != NULL && VolumeNode != NULL)
+	if ( volume_name != NULL && VolumeNode != NULL )
 	{
-		AddDosEntry(VolumeNode);
+		AddDosEntry ( VolumeNode );
 
 		VolumeNodeAdded = TRUE;
 	}
 
 	/* And that concludes the mounting operation. */
-	UnLockDosList(LDF_WRITE|LDF_VOLUMES|LDF_DEVICES);
+	UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
 
 	/* Tell Workbench and friends to update their volume lists. */
-	if(VolumeNodeAdded)
-		send_disk_change_notification(IECLASS_DISKINSERTED);
+	if ( VolumeNodeAdded )
+		send_disk_change_notification ( IECLASS_DISKINSERTED );
 
-	if(Cli() != NULL)
-		SetProgramName(NewProgramName);
+	if ( Cli () != NULL )
+		SetProgramName ( NewProgramName );
 
 	result = TRUE;
 
- out:
+out:
 
-	PROFILE_ON();
+	PROFILE_ON ();
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
 static void
-add_file_node(struct FileNode * fn)
+add_file_node ( struct FileNode * fn )
 {
-	ASSERT( fn != NULL );
+	ASSERT ( fn != NULL );
 
-	AddTail((struct List *)&FileList,(struct Node *)fn);
+	AddTail ( (struct List *)&FileList, (struct Node *)fn );
 
-	#ifdef USE_SPLAY_TREE
+#ifdef USE_SPLAY_TREE
 	{
-		fn->fn_SplayNameNode.sn_key = (splay_key_t)fn->fn_FullName;
+		fn->fn_SplayNameNode.sn_key		 = (splay_key_t)fn->fn_FullName;
 		fn->fn_SplayNameNode.sn_userdata = fn;
-		splay_tree_add(&FileNameTree, &fn->fn_SplayNameNode);
+		splay_tree_add ( &FileNameTree, &fn->fn_SplayNameNode );
 
-		fn->fn_SplayAddressNode.sn_key = (splay_key_t)fn;
+		fn->fn_SplayAddressNode.sn_key		= (splay_key_t)fn;
 		fn->fn_SplayAddressNode.sn_userdata = fn;
-		splay_tree_add(&FileAddressTree, &fn->fn_SplayAddressNode);
+		splay_tree_add ( &FileAddressTree, &fn->fn_SplayAddressNode );
 	}
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 }
 
 /****************************************************************************/
 
 static void
-remove_file_node(struct FileNode * fn)
+remove_file_node ( struct FileNode * fn )
 {
-	ASSERT( fn != NULL );
+	ASSERT ( fn != NULL );
 
-	Remove((struct Node *)fn);
+	Remove ( (struct Node *)fn );
 
-	#ifdef USE_SPLAY_TREE
+#ifdef USE_SPLAY_TREE
 	{
-		APTR found;
+		PTR found;
 
-		found = splay_tree_remove(&FileNameTree, &fn->fn_SplayNameNode, (splay_key_t)fn->fn_FullName);
+		found = splay_tree_remove ( &FileNameTree, &fn->fn_SplayNameNode, (splay_key_t)fn->fn_FullName );
 
-		D(("file name node removal %s", found != NULL ? "succeeded" : "failed"));
+		D ( ( "file name node removal %s", found != NULL ? "succeeded" : "failed" ) );
 
-		found = splay_tree_remove(&FileAddressTree, NULL, (splay_key_t)fn);
+		found = splay_tree_remove ( &FileAddressTree, NULL, (splay_key_t)fn );
 
-		D(("file address node removal %s", found != NULL ? "succeeded" : "failed"));
+		D ( ( "file address node removal %s", found != NULL ? "succeeded" : "failed" ) );
+		(void)found;
 	}
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 }
 
 /****************************************************************************/
 
 static void
-add_lock_node(struct LockNode * ln)
+add_lock_node ( struct LockNode * ln )
 {
-	ASSERT( ln != NULL );
+	ASSERT ( ln != NULL );
 
-	AddTail((struct List *)&LockList,(struct Node *)ln);
+	AddTail ( (struct List *)&LockList, (struct Node *)ln );
 
-	#ifdef USE_SPLAY_TREE
+#ifdef USE_SPLAY_TREE
 	{
-		ln->ln_SplayNameNode.sn_key = (splay_key_t)ln->ln_FullName;
+		ln->ln_SplayNameNode.sn_key		 = (splay_key_t)ln->ln_FullName;
 		ln->ln_SplayNameNode.sn_userdata = ln;
-		splay_tree_add(&LockNameTree, &ln->ln_SplayNameNode);
+		splay_tree_add ( &LockNameTree, &ln->ln_SplayNameNode );
 
-		ln->ln_SplayAddressNode.sn_key = (splay_key_t)ln;
+		ln->ln_SplayAddressNode.sn_key		= (splay_key_t)ln;
 		ln->ln_SplayAddressNode.sn_userdata = ln;
-		splay_tree_add(&LockAddressTree, &ln->ln_SplayAddressNode);
+		splay_tree_add ( &LockAddressTree, &ln->ln_SplayAddressNode );
 	}
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 }
 
 /****************************************************************************/
 
 static void
-remove_lock_node(struct LockNode * ln)
+remove_lock_node ( struct LockNode * ln )
 {
-	ASSERT( ln != NULL );
+	ASSERT ( ln != NULL );
 
-	Remove((struct Node *)ln);
+	Remove ( (struct Node *)ln );
 
-	#ifdef USE_SPLAY_TREE
+#ifdef USE_SPLAY_TREE
 	{
-		APTR found;
+		PTR found;
 
-		found = splay_tree_remove(&LockNameTree, &ln->ln_SplayNameNode, ln->ln_SplayNameNode.sn_key);
+		found = splay_tree_remove ( &LockNameTree, &ln->ln_SplayNameNode, ln->ln_SplayNameNode.sn_key );
 
-		D(("lock name node removal %s", found != NULL ? "succeeded" : "failed"));
+		D ( ( "lock name node removal %s", found != NULL ? "succeeded" : "failed" ) );
 
-		found = splay_tree_remove(&LockAddressTree, NULL, (splay_key_t)ln);
+		found = splay_tree_remove ( &LockAddressTree, NULL, (splay_key_t)ln );
 
-		D(("lock address node removal %s", found != NULL ? "succeeded" : "failed"));
+		D ( ( "lock address node removal %s", found != NULL ? "succeeded" : "failed" ) );
+		(void)found;
 	}
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 
 	/* This will make the lock_is_invalid() tests return
 	 * TRUE, which should make it easier to detect
@@ -4759,9 +4647,9 @@ remove_lock_node(struct LockNode * ln)
 	 * file system receive them.
 	 */
 	ln->ln_FileLock.fl_Volume = (BPTR)NULL;
-	ln->ln_FileLock.fl_Key = 0;
-	ln->ln_File = NULL;
-	ln->ln_Magic = 0;
+	ln->ln_FileLock.fl_Key	  = 0;
+	ln->ln_File				  = NULL;
+	ln->ln_Magic			  = 0;
 }
 
 /****************************************************************************/
@@ -4771,17 +4659,17 @@ remove_lock_node(struct LockNode * ln)
  * sensible (which probably isn't so sensible in the first place, but
  * we keep trying).
  */
-static ULONG
-truncate_64_bit_position(const QUAD * position_quad)
+static U32
+truncate_64_bit_position ( const QUAD * position_quad )
 {
-	ULONG result;
+	U32 result;
 
-	if(position_quad->High == 0)
+	if ( position_quad->High == 0 )
 		result = position_quad->Low;
 	else
 		result = 0xFFFFFFFFUL;
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -4795,31 +4683,31 @@ truncate_64_bit_position(const QUAD * position_quad)
  * the text " [...]" will be appended to the contents of the buffer, to
  * indicate that the name was truncated.
  */
-TEXT *
-escape_name(const TEXT * name)
+STR
+escape_name ( CONST_STR name )
 {
-	static const TEXT truncated_suffix[] = " [...]";
-	static TEXT buffer[4 * 256 + sizeof(truncated_suffix)];
+	static const char truncated_suffix[] = " [...]";
+	static char		  buffer[4 * 256 + sizeof ( truncated_suffix )];
 
-	const int buffer_size = (int)sizeof(buffer) - sizeof(truncated_suffix);
-	BOOL truncated = FALSE;
-	TEXT hex_code[6];
-	TEXT * str;
-	int len;
-	TEXT c;
+	const S32 buffer_size = (S32)sizeof ( buffer ) - sizeof ( truncated_suffix );
+	BOOL	  truncated	  = FALSE;
+	char	  hex_code[6];
+	STR		  str;
+	S32		  len;
+	char	  c;
 
-	if(name == NULL)
+	if ( name == NULL )
 		name = "***NULL POINTER***";
 
 	len = 0;
 
-	while((c = (*name++)) != '\0')
+	while ( ( c = ( *name++ ) ) != '\0' )
 	{
-		if (c < ' ')
+		if ( c < ' ' )
 		{
-			int l = 2;
+			S32 l = 2;
 
-			switch(c)
+			switch ( c )
 			{
 				case '\a':
 
@@ -4858,38 +4746,38 @@ escape_name(const TEXT * name)
 
 				default:
 
-					LocalSNPrintf(hex_code,sizeof(hex_code),"\\x%02lx",c);
+					LocalSNPrintf ( hex_code, sizeof ( hex_code ), "\\x%02lx", c );
 					str = hex_code;
 
 					l = 4;
 					break;
 			}
 
-			if(len + l >= buffer_size)
+			if ( len + l >= buffer_size )
 			{
 				truncated = TRUE;
 				break;
 			}
 
-			memcpy(&buffer[len],str,l);
+			memcpy ( &buffer[len], str, l );
 			len += l;
 		}
-		else if (127 <= c && c <= 160)
+		else if ( 127 <= c && c <= 160 )
 		{
-			if(len + 4 >= buffer_size)
+			if ( len + 4 >= buffer_size )
 			{
 				truncated = TRUE;
 				break;
 			}
 
-			LocalSNPrintf(hex_code,sizeof(hex_code),"\\x%02lx",c);
+			LocalSNPrintf ( hex_code, sizeof ( hex_code ), "\\x%02lx", c );
 
-			memcpy(&buffer[len],hex_code,4);
+			memcpy ( &buffer[len], hex_code, 4 );
 			len += 4;
 		}
-		else if (c == '\\')
+		else if ( c == '\\' )
 		{
-			if(len + 2 >= buffer_size)
+			if ( len + 2 >= buffer_size )
 			{
 				truncated = TRUE;
 				break;
@@ -4900,7 +4788,7 @@ escape_name(const TEXT * name)
 		}
 		else
 		{
-			if(len + 1 >= buffer_size)
+			if ( len + 1 >= buffer_size )
 			{
 				truncated = TRUE;
 				break;
@@ -4910,17 +4798,17 @@ escape_name(const TEXT * name)
 		}
 	}
 
-	if(truncated)
+	if ( truncated )
 	{
-		memcpy(&buffer[len],truncated_suffix,sizeof(truncated_suffix)-1);
-		len += sizeof(truncated_suffix)-1;
+		memcpy ( &buffer[len], truncated_suffix, sizeof ( truncated_suffix ) - 1 );
+		len += sizeof ( truncated_suffix ) - 1;
 	}
 
-	ASSERT( len < (int)sizeof(buffer) );
+	ASSERT ( len < (S32)sizeof ( buffer ) );
 
 	buffer[len] = '\0';
 
-	return(buffer);
+	return ( buffer );
 }
 
 #endif /* DEBUG */
@@ -4931,49 +4819,49 @@ escape_name(const TEXT * name)
  * Note that these must be different strings which must not
  * overlap!
  */
-static int
-convert_from_bcpl_to_c_string(STRPTR cstring,int cstring_size,const void * bstring)
+static S32
+convert_from_bcpl_to_c_string ( STR cstring, S32 cstring_size, CONST_PTR bstring )
 {
-	const TEXT * from = bstring;
-	int len;
+	CONST_STR from = bstring;
+	S32		  len;
 
-	ASSERT( cstring_size > 0 );
+	ASSERT ( cstring_size > 0 );
 
 	len = from[0];
-	if(len > cstring_size-1)
-		len = cstring_size-1;
+	if ( len > cstring_size - 1 )
+		len = cstring_size - 1;
 
-	if(len > 0)
-		memcpy(cstring,&from[1],len);
+	if ( len > 0 )
+		memcpy ( cstring, &from[1], len );
 
-	if(cstring_size > 0)
+	if ( cstring_size > 0 )
 	{
-		ASSERT( len >= 0 );
+		ASSERT ( len >= 0 );
 
 		cstring[len] = '\0';
 	}
 
-	return(len);
+	return ( len );
 }
 
 /* Convert a NUL-terminated 'C' string into a BCPL string. */
 static void
-convert_from_c_to_bcpl_string(void * bstring,int bstring_size,const TEXT * cstring,int len)
+convert_from_c_to_bcpl_string ( PTR bstring, S32 bstring_size, CONST_STR cstring, S32 len )
 {
-	TEXT * to = bstring;
+	STR to = bstring;
 
-	ASSERT( bstring_size > 0 );
+	ASSERT ( bstring_size > 0 );
 
-	if(bstring_size > 0)
+	if ( bstring_size > 0 )
 	{
-		if(bstring_size > MAX_FILENAME_LEN+1)
-			bstring_size = MAX_FILENAME_LEN+1;
+		if ( bstring_size > MAX_FILENAME_LEN + 1 )
+			bstring_size = MAX_FILENAME_LEN + 1;
 
-		if(len > bstring_size-1)
-			len = bstring_size-1;
+		if ( len > bstring_size - 1 )
+			len = bstring_size - 1;
 
-		(*to++) = len;
-		memcpy(to,cstring,len);
+		( *to++ ) = len;
+		memcpy ( to, cstring, len );
 	}
 }
 
@@ -4983,23 +4871,23 @@ convert_from_c_to_bcpl_string(void * bstring,int bstring_size,const TEXT * cstri
  * length. Sufficient memory will be allocated for proper
  * NUL-termination.
  */
-static TEXT *
-allocate_and_copy_string(const TEXT * original_str, int len)
+static STR
+allocate_and_copy_string ( CONST_STR original_str, S32 len )
 {
-	TEXT * copied_str;
+	STR copied_str;
 
-	ASSERT( original_str != NULL && len >= 0 );
+	ASSERT ( original_str != NULL && len >= 0 );
 
-	copied_str = allocate_memory(len + 1);
-	if(copied_str != NULL)
+	copied_str = allocate_memory ( len + 1 );
+	if ( copied_str != NULL )
 	{
-		if(len > 0)
-			memcpy(copied_str, original_str, len);
+		if ( len > 0 )
+			memcpy ( copied_str, original_str, len );
 
 		copied_str[len] = '\0';
 	}
 
-	return(copied_str);
+	return ( copied_str );
 }
 
 /****************************************************************************/
@@ -5014,28 +4902,22 @@ allocate_and_copy_string(const TEXT * original_str, int len)
  * can find out by comparing the segment buffer size with the
  * segment length indicated.
  */
-static int
-get_next_path_segment(
-	const TEXT *	path,
-	int				path_len,
-	int				offset,
-	TEXT *			segment,
-	int				segment_size,
-	int *			segment_len_ptr)
+static S32
+get_next_path_segment ( CONST_STR path, S32 path_len, S32 offset, STR segment, S32 segment_size, S32 * segment_len_ptr )
 {
-	ASSERT( path_len >= 0 );
-	ASSERT( path != NULL || path_len == 0 );
-	ASSERT( segment_size >= 0 );
-	ASSERT( segment != NULL || segment_size == 0 );
-	ASSERT( segment_len_ptr != NULL );
+	ASSERT ( path_len >= 0 );
+	ASSERT ( path != NULL || path_len == 0 );
+	ASSERT ( segment_size >= 0 );
+	ASSERT ( segment != NULL || segment_size == 0 );
+	ASSERT ( segment_len_ptr != NULL );
 
 	/* No segment processed yet. */
-	(*segment_len_ptr) = 0;
+	( *segment_len_ptr ) = 0;
 
 	/* Is there still something to process? */
-	if(offset < path_len)
+	if ( offset < path_len )
 	{
-		TEXT c;
+		char c;
 
 		c = path[offset];
 
@@ -5047,21 +4929,21 @@ get_next_path_segment(
 		 * Note that the ":" only has meaning if it is
 		 * the very first character of the path string.
 		 */
-		if((c == ':' && offset == 0) || c == '/')
+		if ( ( c == ':' && offset == 0 ) || c == '/' )
 		{
-			(*segment_len_ptr) = 1;
+			( *segment_len_ptr ) = 1;
 
 			/* Return this as the next segment. */
-			if(segment_size > 0)
+			if ( segment_size > 0 )
 			{
 				/* This is for the terminating NUL byte. */
 				segment_size--;
 
 				/* Can we store the single control character? */
-				if(segment_size > 0)
-					(*segment++) = c;
+				if ( segment_size > 0 )
+					( *segment++ ) = c;
 
-				(*segment) = '\0';
+				( *segment ) = '\0';
 			}
 
 			offset += 1;
@@ -5071,53 +4953,53 @@ get_next_path_segment(
 		 */
 		else
 		{
-			int i;
+			S32 i;
 
-			for(i = offset ; i <= path_len ; i++)
+			for ( i = offset; i <= path_len; i++ )
 			{
 				/* We search for the end of the segment,
 				 * which is either the end of the path string
 				 * or where we found another path delimiter
 				 * character.
 				 */
-				if(i == path_len || path[i] == '/')
+				if ( i == path_len || path[i] == '/' )
 				{
-					int len;
+					S32 len;
 
 					len = i - offset;
 
-					ASSERT( len > 0 );
+					ASSERT ( len > 0 );
 
-					(*segment_len_ptr) = len;
+					( *segment_len_ptr ) = len;
 
 					/* Return this as the next segment. */
-					if(segment_size > 0)
+					if ( segment_size > 0 )
 					{
 						/* This is for the terminating NUL byte. */
 						segment_size--;
 
 						/* Can we store the path, or at least a part of it? */
-						if(segment_size > 0)
+						if ( segment_size > 0 )
 						{
 							/* Don't copy more characters than will fit. */
-							if(segment_size < len)
+							if ( segment_size < len )
 								len = segment_size;
 
-							memmove(segment,&path[offset],len);
+							memmove ( segment, &path[offset], len );
 							segment += len;
 						}
 
-						(*segment) = '\0';
+						( *segment ) = '\0';
 					}
 
-					offset = i+1;
+					offset = i + 1;
 					break;
 				}
 			}
 		}
 	}
 
-	return(offset);
+	return ( offset );
 }
 
 /****************************************************************************/
@@ -5131,44 +5013,40 @@ get_next_path_segment(
  * characters ("\"), but the path name to be added ("name") uses the
  * AmigaDOS path name separator characters ("/").
  */
-static int
-build_full_path_name(
-	const TEXT *	parent_name,
-	const TEXT *	name,
-	int				name_len,
-	STRPTR *		result_ptr)
+static S32
+build_full_path_name ( CONST_STR parent_name, CONST_STR name, S32 name_len, STR * result_ptr )
 {
-	int error = OK;
-	int parent_name_len;
-	STRPTR buffer;
-	STRPTR to;
-	int size;
-	int len;
+	S32 error = OK;
+	S32 parent_name_len;
+	STR buffer;
+	STR to;
+	S32 size;
+	S32 len;
 
-	ENTER();
+	ENTER ();
 
-	if(parent_name == NULL)
-		SHOWMSG("parent name = NULL");
+	if ( parent_name == NULL )
+		SHOWMSG ( "parent name = NULL" );
 	else
-		D(("parent name = '%s'",escape_name(parent_name)));
+		D ( ( "parent name = '%s'", escape_name ( parent_name ) ) );
 
-	if(name == NULL)
-		SHOWMSG("name = NULL");
+	if ( name == NULL )
+		SHOWMSG ( "name = NULL" );
 	else
-		D(("name = '%s'",escape_name(name)));
+		D ( ( "name = '%s'", escape_name ( name ) ) );
 
-	(*result_ptr) = NULL;
+	( *result_ptr ) = NULL;
 
-	if(name == NULL)
+	if ( name == NULL )
 		name_len = 0;
 
 	/* A NULL parent name stands in for the ZERO lock,
 	 * which refers to the root directory of the volume.
 	 */
-	if(parent_name == NULL)
+	if ( parent_name == NULL )
 		parent_name = SMB_ROOT_DIR_NAME;
 
-	parent_name_len = strlen(parent_name);
+	parent_name_len = strlen ( parent_name );
 
 	size = parent_name_len + 1;
 
@@ -5176,22 +5054,26 @@ build_full_path_name(
 	 * than what we allocate memory for, but we'd rather play it
 	 * safe...
 	 */
-	if(name_len > 0)
+	if ( name_len > 0 )
 	{
+#if DEBUG
 		BOOL name_changed = FALSE;
-		TEXT c;
-		int i;
+#endif
+		char c;
+		S32	 i;
 
 		/* Remove a trailing '/' since it has no meaning and
 		 * might just lead to trouble during parsing.
 		 */
-		if(name[name_len - 1] == '/' && name_len > 1)
+		if ( name[name_len - 1] == '/' && name_len > 1 )
 		{
-			if(name[name_len - 2] != '/')
+			if ( name[name_len - 2] != '/' )
 			{
 				name_len--;
 
+#if DEBUG
 				name_changed = TRUE;
+#endif
 			}
 		}
 
@@ -5213,7 +5095,7 @@ build_full_path_name(
 		 * removed from the path, which in this case would replace "C:Dir"
 		 * with "Dir".
 		 */
-		for(i = 0 ; i < name_len ; i++)
+		for ( i = 0; i < name_len; i++ )
 		{
 			c = name[i];
 
@@ -5221,54 +5103,56 @@ build_full_path_name(
 			 * assignment name, so we don't bother checking the remainder
 			 * of the path.
 			 */
-			if(c == '/')
+			if ( c == '/' )
 				break;
 
 			/* This is either a control character (the path name is
 			 * actually ":") or indicates the end of a volume, device
 			 * or assignment name.
 			 */
-			if(c == ':')
+			if ( c == ':' )
 			{
 				/* Remove the volume, device or assignment name if
 				 * there is one.
 				 */
-				if(i > 0)
+				if ( i > 0 )
 				{
-					name		+= i+1;
-					name_len	-= i+1;
+					name += i + 1;
+					name_len -= i + 1;
 
+#if DEBUG
 					name_changed = TRUE;
+#endif
 				}
 
 				break;
 			}
 		}
 
-		#if DEBUG
+#if DEBUG
 		{
-			if(name_changed)
+			if ( name_changed )
 			{
-				TEXT printable_name[MAX_FILENAME_LEN+1];
-				int l;
+				char printable_name[MAX_FILENAME_LEN + 1];
+				S32	 l;
 
 				l = name_len;
-				if(l >= (int)sizeof(printable_name))
-					l = sizeof(printable_name)-1;
+				if ( l >= (S32)sizeof ( printable_name ) )
+					l = sizeof ( printable_name ) - 1;
 
-				memmove(printable_name, name, l);
+				memmove ( printable_name, name, l );
 				printable_name[l] = '\0';
 
-				D(("name changed to '%s'",escape_name(printable_name)));
+				D ( ( "name changed to '%s'", escape_name ( printable_name ) ) );
 			}
 		}
-		#endif /* DEBUG */
+#endif /* DEBUG */
 
 		size += 1 + name_len;
 	}
 
-	buffer = allocate_memory(size);
-	if(buffer == NULL)
+	buffer = allocate_memory ( size );
+	if ( buffer == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
@@ -5276,36 +5160,36 @@ build_full_path_name(
 
 	to = buffer;
 
-	memcpy(to,parent_name,parent_name_len);
+	memcpy ( to, parent_name, parent_name_len );
 	to += parent_name_len;
 
-	ASSERT( buffer <= to );
+	ASSERT ( buffer <= to );
 
-	len = (int)(to - buffer);
+	len = (S32)( to - buffer );
 
 	/* Add the path name to the full path, if available. */
-	if(name_len > 0)
+	if ( name_len > 0 )
 	{
-		TEXT segment[MAX_FILENAME_LEN+1];
-		int segment_len;
-		int offset, next_offset;
+		char segment[MAX_FILENAME_LEN + 1];
+		S32	 segment_len;
+		S32	 offset, next_offset;
 
 		/* The parent directory name must be an absolute path. */
-		ASSERT( strncmp(buffer,SMB_ROOT_DIR_NAME,1) == SAME );
+		ASSERT ( strncmp ( buffer, SMB_ROOT_DIR_NAME, 1 ) == SAME );
 
-		for(offset = 0 ; offset < name_len ; offset = next_offset)
+		for ( offset = 0; offset < name_len; offset = next_offset )
 		{
-			next_offset = get_next_path_segment(name,name_len,offset,segment,sizeof(segment),&segment_len);
+			next_offset = get_next_path_segment ( name, name_len, offset, segment, sizeof ( segment ), &segment_len );
 
-			D(("segment = '%s', len=%ld, offset=%ld -> %ld", segment, segment_len, offset, next_offset));
+			D ( ( "segment = '%s', len=%ld, offset=%ld -> %ld", segment, segment_len, offset, next_offset ) );
 
 			/* Segment buffer overflow or something even weirder? */
-			if(segment_len == 0 || segment_len > (int)sizeof(segment))
+			if ( segment_len == 0 || segment_len > (S32)sizeof ( segment ) )
 			{
-				if(segment_len == 0)
-					D(("segment path processing failed"));
+				if ( segment_len == 0 )
+					D ( ( "segment path processing failed" ) );
 				else
-					D(("segment length %ld overflows buffer", segment_len));
+					D ( ( "segment length %ld overflows buffer", segment_len ) );
 
 				error = ERROR_BUFFER_OVERFLOW;
 				goto out;
@@ -5315,32 +5199,32 @@ build_full_path_name(
 			 * this particular meaning if it is found as the first
 			 * character of the name.
 			 */
-			if (offset == 0 && strcmp(segment,":") == SAME)
+			if ( offset == 0 && strcmp ( segment, ":" ) == SAME )
 			{
-				to = &buffer[1];
+				to	= &buffer[1];
 				len = 1;
 			}
 			/* Move up to the parent directory? */
-			else if (strcmp(segment,"/") == SAME)
+			else if ( strcmp ( segment, "/" ) == SAME )
 			{
 				/* Unless we are already at the root directory
 				 * level, try to find the parent of the current
 				 * path by looking for the last path separator.
 				 */
-				if(len > 1)
+				if ( len > 1 )
 				{
-					int i;
+					S32 i;
 
-					ASSERT( buffer[0] == SMB_PATH_SEPARATOR );
+					ASSERT ( buffer[0] == SMB_PATH_SEPARATOR );
 
-					for(i = len-1 ; i >= 0 ; i--)
+					for ( i = len - 1; i >= 0; i-- )
 					{
-						if(buffer[i] == SMB_PATH_SEPARATOR)
+						if ( buffer[i] == SMB_PATH_SEPARATOR )
 						{
 							/* Don't move above the root, e.g "\foo" must become "\". */
-							if(i == 0)
+							if ( i == 0 )
 							{
-								to = &buffer[1];
+								to	= &buffer[1];
 								len = 1;
 							}
 							/* Remove the final part of the path name, including the
@@ -5348,7 +5232,7 @@ build_full_path_name(
 							 */
 							else
 							{
-								to = &buffer[i];
+								to	= &buffer[i];
 								len = i;
 							}
 
@@ -5359,7 +5243,7 @@ build_full_path_name(
 				/* Can't go any further. */
 				else
 				{
-					SHOWMSG("can't go any further up in the path");
+					SHOWMSG ( "can't go any further up in the path" );
 
 					error = ERROR_OBJECT_NOT_FOUND;
 					goto out;
@@ -5369,53 +5253,53 @@ build_full_path_name(
 			else
 			{
 				/* Is the current path representing the root directory? */
-				if(len == 1)
+				if ( len == 1 )
 				{
 					/* So there better be enough room to add this path. */
-					ASSERT( len + segment_len + 1 <= size );
+					ASSERT ( len + segment_len + 1 <= size );
 				}
 				else
 				{
 					/* We need to add a path delimiter. */
-					ASSERT( len + 1 + segment_len + 1 <= size );
+					ASSERT ( len + 1 + segment_len + 1 <= size );
 
-					(*to++) = SMB_PATH_SEPARATOR;
+					( *to++ ) = SMB_PATH_SEPARATOR;
 					len++;
 				}
 
-				memmove(to,segment,segment_len);
+				memmove ( to, segment, segment_len );
 				to += segment_len;
 
 				len += segment_len;
 			}
 
-			#if DEBUG
+#if DEBUG
 			{
 				buffer[len] = '\0';
 
-				D(("full path name = '%s', length = %ld", escape_name(buffer), len));
+				D ( ( "full path name = '%s', length = %ld", escape_name ( buffer ), len ) );
 			}
-			#endif /* DEBUG */
+#endif /* DEBUG */
 		}
 	}
 
-	ASSERT( len < size );
+	ASSERT ( len < size );
 
 	buffer[len] = '\0';
 
-	D(("full path name = '%s'",escape_name(buffer)));
-	SHOWVALUE(size);
-	SHOWVALUE(len);
+	D ( ( "full path name = '%s'", escape_name ( buffer ) ) );
+	SHOWVALUE ( size );
+	SHOWVALUE ( len );
 
-	(*result_ptr) = buffer;
-	buffer = NULL;
+	( *result_ptr ) = buffer;
+	buffer			= NULL;
 
- out:
+out:
 
-	free_memory(buffer);
+	free_memory ( buffer );
 
-	RETURN(error);
-	return(error);
+	RETURN ( error );
+	return ( error );
 }
 
 /****************************************************************************/
@@ -5438,42 +5322,37 @@ build_full_path_name(
  * Make sure to release the memory allocated which the temp_ptr will point to
  * when you no longer need it.
  */
-static int
-split_path_name(
-	const TEXT *	path,
-	int				path_len,
-	STRPTR *		temp_ptr,
-	STRPTR *		dir_part_ptr,
-	STRPTR *		base_part_ptr)
+static S32
+split_path_name ( CONST_STR path, S32 path_len, STR * temp_ptr, STR * dir_part_ptr, STR * base_part_ptr )
 {
-	STRPTR dir_part = NULL;
-	STRPTR base_part = NULL;
-	int error = OK;
-	STRPTR temp;
-	int i;
+	STR dir_part  = NULL;
+	STR base_part = NULL;
+	S32 error	  = OK;
+	STR temp;
+	S32 i;
 
-	ASSERT( path != NULL && path_len >= 0 && temp_ptr != NULL );
+	ASSERT ( path != NULL && path_len >= 0 && temp_ptr != NULL );
 
-	(*temp_ptr) = NULL;
+	( *temp_ptr ) = NULL;
 
-	if(dir_part_ptr != NULL)
-		(*dir_part_ptr) = NULL;
+	if ( dir_part_ptr != NULL )
+		( *dir_part_ptr ) = NULL;
 
-	if(base_part_ptr != NULL)
-		(*base_part_ptr) = NULL;
+	if ( base_part_ptr != NULL )
+		( *base_part_ptr ) = NULL;
 
 	/* Make a copy of the path string. */
-	temp = allocate_and_copy_string(path, path_len);
+	temp = allocate_and_copy_string ( path, path_len );
 
 	/* Find the last '\' character which separates
 	 * the directory part from the base part.
 	 */
-	for(i = path_len-1 ; i >= 0 ; i--)
+	for ( i = path_len - 1; i >= 0; i-- )
 	{
-		if(temp[i] == SMB_PATH_SEPARATOR)
+		if ( temp[i] == SMB_PATH_SEPARATOR )
 		{
 			/* Is this the root directory? */
-			if(i == 0)
+			if ( i == 0 )
 			{
 				/* We return this constant value as the
 				 * directory part (root directory).
@@ -5483,17 +5362,17 @@ split_path_name(
 				/* If possible, return what follows the root
 				 * directory as the base part.
 				 */
-				if(path_len > 1)
-					base_part = &temp[i+1];
+				if ( path_len > 1 )
+					base_part = &temp[i + 1];
 			}
 			else
 			{
 				/* Chop off the directory part. */
 				dir_part = temp;
-				temp[i] = '\0';
+				temp[i]	 = '\0';
 
-				if(i+1 < path_len)
-					base_part = &temp[i+1];
+				if ( i + 1 < path_len )
+					base_part = &temp[i + 1];
 			}
 
 			break;
@@ -5501,27 +5380,27 @@ split_path_name(
 	}
 
 	/* We have to have a directory part and a base part. */
-	if(dir_part == NULL || base_part == NULL)
+	if ( dir_part == NULL || base_part == NULL )
 	{
 		error = ERROR_INVALID_COMPONENT_NAME;
 		goto out;
 	}
 
 	/* Don't forget to free this when it is no longer needed. */
-	(*temp_ptr) = temp;
-	temp = NULL;
+	( *temp_ptr ) = temp;
+	temp		  = NULL;
 
-	if(dir_part_ptr != NULL)
-		(*dir_part_ptr) = dir_part;
+	if ( dir_part_ptr != NULL )
+		( *dir_part_ptr ) = dir_part;
 
-	if(base_part_ptr != NULL)
-		(*base_part_ptr) = base_part;
+	if ( base_part_ptr != NULL )
+		( *base_part_ptr ) = base_part;
 
- out:
+out:
 
-	free_memory(temp);
+	free_memory ( temp );
 
-	return(error);
+	return ( error );
 }
 
 /****************************************************************************/
@@ -5535,28 +5414,28 @@ split_path_name(
  * directory and a base part, and the base part must not be empty,
  * e.g. "foo\" is not supported.
  */
-static const TEXT *
-get_base_name(const TEXT * path_name,int path_name_len)
+static CONST_STR
+get_base_name ( CONST_STR path_name, S32 path_name_len )
 {
-	const TEXT * result = path_name;
+	CONST_STR result = path_name;
 
-	if(path_name_len > 1)
+	if ( path_name_len > 1 )
 	{
-		int i;
+		S32 i;
 
-		for(i = path_name_len-1 ; i >= 0 ; i--)
+		for ( i = path_name_len - 1; i >= 0; i-- )
 		{
-			if(path_name[i] == SMB_PATH_SEPARATOR)
+			if ( path_name[i] == SMB_PATH_SEPARATOR )
 			{
-				ASSERT( i+1 < path_name_len );
+				ASSERT ( i + 1 < path_name_len );
 
-				result = &path_name[i+1];
+				result = &path_name[i + 1];
 				break;
 			}
 		}
 	}
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -5566,24 +5445,24 @@ get_base_name(const TEXT * path_name,int path_name_len)
  * into "\foo". There is no parent for the root directory ("\"), which
  * is signalled by setting the error code returned to ERROR_OBJECT_NOT_FOUND.
  */
-static int
-get_parent_dir_name(const TEXT * name,int name_len,STRPTR * parent_name_ptr)
+static S32
+get_parent_dir_name ( CONST_STR name, S32 name_len, STR * parent_name_ptr )
 {
-	STRPTR parent_name = NULL;
-	int error;
-	int i;
+	STR parent_name = NULL;
+	S32 error;
+	S32 i;
 
-	ENTER();
+	ENTER ();
 
-	ASSERT( name != NULL && name_len >= 0 && parent_name_ptr != NULL );
+	ASSERT ( name != NULL && name_len >= 0 && parent_name_ptr != NULL );
 
-	(*parent_name_ptr) = NULL;
+	( *parent_name_ptr ) = NULL;
 
-	D(("finding parent directory of '%s'",escape_name(name)));
+	D ( ( "finding parent directory of '%s'", escape_name ( name ) ) );
 
-	if(name_len == 0)
+	if ( name_len == 0 )
 	{
-		SHOWMSG("no parent directory found");
+		SHOWMSG ( "no parent directory found" );
 
 		/* The root directory has no parent. */
 		error = ERROR_OBJECT_NOT_FOUND;
@@ -5591,12 +5470,12 @@ get_parent_dir_name(const TEXT * name,int name_len,STRPTR * parent_name_ptr)
 	}
 
 	/* Drop any trailing '\' character. */
-	if(name_len > 1 && name[name_len-1] == SMB_PATH_SEPARATOR)
+	if ( name_len > 1 && name[name_len - 1] == SMB_PATH_SEPARATOR )
 		name_len--;
 
-	if(name_len == 1 && name[0] == SMB_PATH_SEPARATOR)
+	if ( name_len == 1 && name[0] == SMB_PATH_SEPARATOR )
 	{
-		SHOWMSG("no parent directory found");
+		SHOWMSG ( "no parent directory found" );
 
 		/* The root directory has no parent. */
 		error = ERROR_OBJECT_NOT_FOUND;
@@ -5604,14 +5483,14 @@ get_parent_dir_name(const TEXT * name,int name_len,STRPTR * parent_name_ptr)
 	}
 
 	/* Remove the last part of the path. */
-	for(i = name_len - 1 ; i >= 0 ; i--)
+	for ( i = name_len - 1; i >= 0; i-- )
 	{
-		if(name[i] == SMB_PATH_SEPARATOR)
+		if ( name[i] == SMB_PATH_SEPARATOR )
 		{
 			/* This translates "\foo" into "\", and
 			 * "\foo\bar" into "\foo".
 			 */
-			if(i == 0)
+			if ( i == 0 )
 				name_len = 1;
 			else
 				name_len = i;
@@ -5620,28 +5499,28 @@ get_parent_dir_name(const TEXT * name,int name_len,STRPTR * parent_name_ptr)
 		}
 	}
 
-	parent_name = allocate_and_copy_string(name, name_len);
-	if(parent_name == NULL)
+	parent_name = allocate_and_copy_string ( name, name_len );
+	if ( parent_name == NULL )
 	{
-		SHOWMSG("not enough memory");
+		SHOWMSG ( "not enough memory" );
 
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	D(("parent directory = '%s'",escape_name(parent_name)));
+	D ( ( "parent directory = '%s'", escape_name ( parent_name ) ) );
 
-	(*parent_name_ptr) = parent_name;
-	parent_name = NULL;
+	( *parent_name_ptr ) = parent_name;
+	parent_name			 = NULL;
 
 	error = OK;
 
- out:
+out:
 
-	free_memory(parent_name);
+	free_memory ( parent_name );
 
-	RETURN(error);
-	return(error);
+	RETURN ( error );
+	return ( error );
 }
 
 /****************************************************************************/
@@ -5657,28 +5536,29 @@ get_parent_dir_name(const TEXT * name,int name_len,STRPTR * parent_name_ptr)
  * This function returns an AmigaDOS error code if the translation
  * cannot be performed and 0 otherwise.
  */
-static int
-translate_amiga_name_to_smb_name(TEXT * name, int name_len, int name_size)
+static S32
+translate_amiga_name_to_smb_name ( STR name, S32 name_len, S32 name_size )
 {
-	int error = ERROR_INVALID_COMPONENT_NAME;
+	S32 error = ERROR_INVALID_COMPONENT_NAME;
 
-	ASSERT( name != NULL && name_len < name_size );
+	if ( name == NULL || name_len < 0 || name_len >= name_size )
+		return ( error );
 
 	/* Translate the Amiga file name using a translation table? */
-	if(TranslateNames)
+	if ( TranslateNames )
 	{
-		const TEXT * map = map_amiga_to_smb_name;
-		TEXT c;
-		int i;
+		CONST_STR map = map_amiga_to_smb_name;
+		char	  c;
+		S32		  i;
 
-		for(i = 0 ; i < name_len ; i++)
+		for ( i = 0; i < name_len; i++ )
 		{
-			c = map[name[i]];
+			c = map[(U8)name[i]];
 
 			/* The NUL means that the respective mapping cannot
 			 * represent the desired character.
 			 */
-			if(c == '\0')
+			if ( c == '\0' )
 				goto out;
 
 			name[i] = c;
@@ -5687,9 +5567,9 @@ translate_amiga_name_to_smb_name(TEXT * name, int name_len, int name_size)
 
 	error = OK;
 
- out:
+out:
 
-	return(error);
+	return ( error );
 }
 
 /****************************************************************************/
@@ -5702,28 +5582,29 @@ translate_amiga_name_to_smb_name(TEXT * name, int name_len, int name_size)
  * This function returns an AmigaDOS error code if the translation
  * cannot be performed and 0 otherwise.
  */
-static int
-translate_smb_name_to_amiga_name(TEXT * name, int name_len, int name_size)
+static S32
+translate_smb_name_to_amiga_name ( STR name, S32 name_len, S32 name_size )
 {
-	int error = ERROR_INVALID_COMPONENT_NAME;
+	S32 error = ERROR_INVALID_COMPONENT_NAME;
 
-	ASSERT( name != NULL && name_len < name_size );
+	if ( name == NULL || name_len < 0 || name_len >= name_size )
+		return ( error );
 
 	/* Translate the name to Amiga format using a mapping table. */
-	if(TranslateNames)
+	if ( TranslateNames )
 	{
-		const TEXT * map = map_smb_to_amiga_name;
-		TEXT c;
-		int i;
+		CONST_STR map = map_smb_to_amiga_name;
+		char	  c;
+		S32		  i;
 
-		for(i = 0 ; i < name_len ; i++)
+		for ( i = 0; i < name_len; i++ )
 		{
-			c = map[name[i]];
+			c = map[(U8)name[i]];
 
 			/* The NUL means that the respective mapping cannot
 			 * represent the desired character.
 			 */
-			if(c == '\0')
+			if ( c == '\0' )
 				goto out;
 
 			name[i] = c;
@@ -5732,9 +5613,9 @@ translate_smb_name_to_amiga_name(TEXT * name, int name_len, int name_size)
 
 	error = OK;
 
- out:
+out:
 
-	return(error);
+	return ( error );
 }
 
 /****************************************************************************/
@@ -5750,62 +5631,61 @@ translate_smb_name_to_amiga_name(TEXT * name, int name_len, int name_size)
  * commands for.
  */
 static void
-restart_directory_scanning(const struct MsgPort * user,const TEXT * parent_dir_name)
+restart_directory_scanning ( const struct MsgPort * user, CONST_STR parent_dir_name )
 {
-	struct LockNode * ln;
+	struct LockNode *	ln;
 	struct splay_node * sn;
 
-	ENTER();
+	ENTER ();
 
-	SHOWSTRING(parent_dir_name);
+	SHOWSTRING ( parent_dir_name );
 
-	#ifndef USE_SPLAY_TREE
+#ifndef USE_SPLAY_TREE
 	{
-		for(ln = (struct LockNode *)LockList.mlh_Head ;
-		    ln->ln_MinNode.mln_Succ != NULL ;
-		    ln = (struct LockNode *)ln->ln_MinNode.mln_Succ)
+		for ( ln = (struct LockNode *)LockList.mlh_Head; ln->ln_MinNode.mln_Succ != NULL;
+			  ln = (struct LockNode *)ln->ln_MinNode.mln_Succ )
 		{
 			/* Try not to self-disrupt directory scanning while
 			 * deleting the contents of the directory.
 			 */
-			if(ln->ln_LastUser == user)
+			if ( ln->ln_LastUser == user )
 				continue;
 
-			if(compare_names(parent_dir_name,ln->ln_FullName) == SAME)
+			if ( compare_names ( parent_dir_name, ln->ln_FullName ) == SAME )
 			{
-				D(("restart scanning for '%s'", escape_name(ln->ln_FullName)));
+				D ( ( "restart scanning for '%s'", escape_name ( ln->ln_FullName ) ) );
 
 				ln->ln_RestartExamine = TRUE;
 			}
 		}
 	}
-	#else
+#else
 	{
 		/* Find all the locks which share the same directory name. */
-		sn = splay_tree_find(&LockNameTree, (splay_key_t)parent_dir_name);
-		if(sn != NULL)
+		sn = splay_tree_find ( &LockNameTree, (splay_key_t)parent_dir_name );
+		if ( sn != NULL )
 		{
 			/* Check each lock in turn, restarting the directory
 			 * scanning process unless the same program which
 			 * requires the restart is the one currently
 			 * doing the scanning.
 			 */
-			for((void)NULL ; sn != NULL ; sn = sn->sn_next)
+			for ( (void)NULL; sn != NULL; sn = sn->sn_next )
 			{
 				ln = sn->sn_userdata;
 
-				if(ln->ln_LastUser != user)
+				if ( ln->ln_LastUser != user )
 				{
-					D(("restart scanning for '%s'", escape_name(ln->ln_FullName)));
+					D ( ( "restart scanning for '%s'", escape_name ( ln->ln_FullName ) ) );
 
 					ln->ln_RestartExamine = TRUE;
 				}
 			}
 		}
 	}
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 
-	LEAVE();
+	LEAVE ();
 }
 
 /****************************************************************************/
@@ -5822,27 +5702,27 @@ restart_directory_scanning(const struct MsgPort * user,const TEXT * parent_dir_n
  * by this function.
  */
 static BOOL
-lock_is_invalid(const struct FileLock * lock,int * error_ptr)
+lock_is_invalid ( const struct FileLock * lock, S32 * error_ptr )
 {
-	int error = ERROR_INVALID_LOCK;
+	S32						error = ERROR_INVALID_LOCK;
 	const struct LockNode * ln;
-	BOOL is_invalid = TRUE;
+	BOOL					is_invalid = TRUE;
 
-	SHOWPOINTER(lock);
+	SHOWPOINTER ( lock );
 
 	/* The ZERO lock is considered invalid. */
-	if(lock == NULL)
+	if ( lock == NULL )
 	{
-		SHOWMSG("ZERO lock not permitted");
+		SHOWMSG ( "ZERO lock not permitted" );
 		goto out;
 	}
 
 	/* The lock has to be associated with this
 	 * file system's volume node.
 	 */
-	if(lock->fl_Volume != MKBADDR(VolumeNode))
+	if ( lock->fl_Volume != MKBADDR ( VolumeNode ) )
 	{
-		SHOWMSG("volume node does not match");
+		SHOWMSG ( "volume node does not match" );
 
 		error = ERROR_NO_DISK;
 		goto out;
@@ -5853,9 +5733,9 @@ lock_is_invalid(const struct FileLock * lock,int * error_ptr)
 	 */
 	ln = (struct LockNode *)lock->fl_Key;
 
-	if(ln == NULL || lock != &ln->ln_FileLock || ln->ln_Magic != ID_SMB_DISK)
+	if ( ln == NULL || lock != &ln->ln_FileLock || ln->ln_Magic != ID_SMB_DISK )
 	{
-		SHOWMSG("lock doesn't look right");
+		SHOWMSG ( "lock doesn't look right" );
 		goto out;
 	}
 
@@ -5863,12 +5743,12 @@ lock_is_invalid(const struct FileLock * lock,int * error_ptr)
 
 	error = OK;
 
- out:
+out:
 
-	if(error_ptr != NULL)
-		(*error_ptr) = error;
+	if ( error_ptr != NULL )
+		( *error_ptr ) = error;
 
-	return(is_invalid);
+	return ( is_invalid );
 }
 
 /****************************************************************************/
@@ -5878,33 +5758,33 @@ lock_is_invalid(const struct FileLock * lock,int * error_ptr)
  * FALSE otherwise.
  */
 static BOOL
-file_is_invalid(const struct FileNode * fn,int * error_ptr)
+file_is_invalid ( const struct FileNode * fn, S32 * error_ptr )
 {
-	int error = ERROR_INVALID_LOCK;
+	S32	 error		= ERROR_INVALID_LOCK;
 	BOOL is_invalid = TRUE;
 
-	SHOWPOINTER(fn);
+	SHOWPOINTER ( fn );
 
-	if(fn == NULL)
+	if ( fn == NULL )
 	{
-		SHOWMSG("no file node found");
+		SHOWMSG ( "no file node found" );
 		goto out;
 	}
 
 	/* The file has to be associated with this
 	 * file system's volume node.
 	 */
-	if(fn->fn_Volume != VolumeNode)
+	if ( fn->fn_Volume != VolumeNode )
 	{
-		SHOWMSG("volume node does not match");
+		SHOWMSG ( "volume node does not match" );
 
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(fn->fn_Magic != ID_SMB_DISK)
+	if ( fn->fn_Magic != ID_SMB_DISK )
 	{
-		SHOWMSG("file doesn't look right");
+		SHOWMSG ( "file doesn't look right" );
 		goto out;
 	}
 
@@ -5912,12 +5792,12 @@ file_is_invalid(const struct FileNode * fn,int * error_ptr)
 
 	error = OK;
 
- out:
+out:
 
-	if(error_ptr != NULL)
-		(*error_ptr) = error;
+	if ( error_ptr != NULL )
+		( *error_ptr ) = error;
 
-	return(is_invalid);
+	return ( is_invalid );
 }
 
 /****************************************************************************/
@@ -5929,29 +5809,25 @@ file_is_invalid(const struct FileNode * fn,int * error_ptr)
  * volume.
  */
 static BOOL
-get_parent_name(
-	const struct FileLock *	parent,
-	const struct MsgPort *	user,
-	STRPTR *				parent_name_ptr,
-	int *					error_ptr)
+get_parent_name ( const struct FileLock * parent, const struct MsgPort * user, STR * parent_name_ptr, S32 * error_ptr )
 {
 	BOOL success = FALSE;
-	STRPTR name;
+	STR	 name;
 
-	ASSERT( error_ptr != NULL );
+	ASSERT ( error_ptr != NULL );
 
-	SHOWPOINTER(parent);
+	SHOWPOINTER ( parent );
 
-	if(parent != NULL)
+	if ( parent != NULL )
 	{
 		struct LockNode * ln;
 
-		if(lock_is_invalid(parent, error_ptr))
+		if ( lock_is_invalid ( parent, error_ptr ) )
 			goto out;
 
 		ln = (struct LockNode *)parent->fl_Key;
 
-		D(("parent lock on '%s'", escape_name(ln->ln_FullName)));
+		D ( ( "parent lock on '%s'", escape_name ( ln->ln_FullName ) ) );
 
 		ln->ln_LastUser = user;
 
@@ -5959,40 +5835,37 @@ get_parent_name(
 	}
 	else
 	{
-		SHOWMSG("parent lock on ':' (ZERO lock)");
+		SHOWMSG ( "parent lock on ':' (ZERO lock)" );
 
 		name = NULL;
 	}
 
-	if(parent_name_ptr != NULL)
-		(*parent_name_ptr) = name;
+	if ( parent_name_ptr != NULL )
+		( *parent_name_ptr ) = name;
 
 	success = TRUE;
 
- out:
+out:
 
-	return(success);
+	return ( success );
 }
 
 /****************************************************************************/
 
 static BPTR
-Action_Parent(
-	const struct MsgPort *	user,
-	struct FileLock *		parent,
-	LONG *					error_ptr)
+Action_Parent ( const struct MsgPort * user, struct FileLock * parent, S32 * error_ptr )
 {
-	BPTR result = ZERO;
-	STRPTR full_name = NULL;
+	BPTR			  result	= ZERO;
+	STR				  full_name = NULL;
 	struct LockNode * parent_ln;
 	struct LockNode * ln = NULL;
-	int error;
+	S32				  error;
 
-	ENTER();
+	ENTER ();
 
-	SHOWPOINTER(parent);
+	SHOWPOINTER ( parent );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
@@ -6008,143 +5881,139 @@ Action_Parent(
 	 * directory (which must fail with the error code
 	 * ERROR_OBJECT_NOT_FOUND set).
 	 */
-	if(parent != NULL)
+	if ( parent != NULL )
 	{
-		if(lock_is_invalid(parent,&error))
+		if ( lock_is_invalid ( parent, &error ) )
 			goto out;
 
 		parent_ln = (struct LockNode *)parent->fl_Key;
 
-		D(("parent lock on '%s'", escape_name(parent_ln->ln_FullName)));
+		D ( ( "parent lock on '%s'", escape_name ( parent_ln->ln_FullName ) ) );
 
 		parent_ln->ln_LastUser = user;
 
-		error = get_parent_dir_name(parent_ln->ln_FullName,strlen(parent_ln->ln_FullName),&full_name);
-		if(error != OK)
+		error = get_parent_dir_name ( parent_ln->ln_FullName, strlen ( parent_ln->ln_FullName ), &full_name );
+		if ( error != OK )
 		{
 			/* Check if we ended up having to return the parent of
 			 * the root directory. This is indicated by the
 			 * error code ERROR_OBJECT_NOT_FOUND. The parent directory
 			 * of the root directory is the ZERO lock.
 			 */
-			if(error != ERROR_OBJECT_NOT_FOUND)
+			if ( error != ERROR_OBJECT_NOT_FOUND )
 				goto out;
 
-			SHOWMSG("returning ZERO lock");
+			SHOWMSG ( "returning ZERO lock" );
 		}
 		else
 		{
-			ln = allocate_lock_node(SHARED_LOCK,full_name,user);
-			if(ln == NULL)
+			ln = allocate_lock_node ( SHARED_LOCK, full_name, user );
+			if ( ln == NULL )
 			{
 				error = ERROR_NO_FREE_STORE;
 				goto out;
 			}
 
-			D(("full_name = '%s'",escape_name(full_name)));
+			D ( ( "full_name = '%s'", escape_name ( full_name ) ) );
 
-			if(smba_open(ServerData,full_name,open_read_only,open_dont_truncate,&ln->ln_File,&error) < 0)
+			if ( smba_open ( ServerData, full_name, open_read_only, open_dont_truncate, &ln->ln_File, &error ) < 0 )
 			{
-				error = map_errno_to_ioerr(error);
+				error = map_errno_to_ioerr ( error );
 				goto out;
 			}
 
-			add_lock_node(ln);
+			add_lock_node ( ln );
 
-			result = MKBADDR(&ln->ln_FileLock);
-			SHOWPOINTER(&ln->ln_FileLock);
+			result = MKBADDR ( &ln->ln_FileLock );
+			SHOWPOINTER ( &ln->ln_FileLock );
 
 			full_name = NULL;
-			ln = NULL;
+			ln		  = NULL;
 		}
 	}
 	else
 	{
-		SHOWMSG("parent lock on ':' (ZERO lock)");
+		SHOWMSG ( "parent lock on ':' (ZERO lock)" );
 
-		SHOWMSG("returning ZERO lock");
+		SHOWMSG ( "returning ZERO lock" );
 	}
 
 	error = OK;
 
- out:
+out:
 
-	free_memory(full_name);
-	free_memory(ln);
+	free_memory ( full_name );
+	free_memory ( ln );
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_DeleteObject(
-	const struct MsgPort *	user,
-	struct FileLock *		parent,
-	const void *			bcpl_name,
-	LONG *					error_ptr)
+static S32
+Action_DeleteObject ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	STRPTR full_name = NULL;
-	smba_file_t * file = NULL;
-	STRPTR parent_name;
-	STRPTR full_parent_name = NULL;
-	TEXT name[MAX_FILENAME_LEN+1];
-	int name_len;
-	smba_stat_t st;
-	int error;
+	S32			  result	= DOSFALSE;
+	STR			  full_name = NULL;
+	smba_file_t * file		= NULL;
+	STR			  parent_name;
+	STR			  full_parent_name = NULL;
+	char		  name[MAX_FILENAME_LEN + 1];
+	S32			  name_len;
+	smba_stat_t	  st;
+	S32			  error;
 
-	ENTER();
+	ENTER ();
 
-	D(("name = '%b'",MKBADDR(bcpl_name)));
+	D ( ( "name = '%b'", MKBADDR ( bcpl_name ) ) );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(ReadOnly || WriteProtected)
+	if ( ReadOnly || WriteProtected )
 	{
 		error = ERROR_DISK_WRITE_PROTECTED;
 		goto out;
 	}
 
-	if(CANNOT get_parent_name(parent, user, &parent_name, &error))
+	if ( CANNOT get_parent_name ( parent, user, &parent_name, &error ) )
 		goto out;
 
 	/* Name string, as given in the DOS packet, is in
 	 * BCPL format and needs to be converted into
 	 * 'C' format.
 	 */
-	name_len = convert_from_bcpl_to_c_string(name,sizeof(name),bcpl_name);
+	name_len = convert_from_bcpl_to_c_string ( name, sizeof ( name ), bcpl_name );
 
-	if(path_name_is_invalid(name, name_len))
+	if ( path_name_is_invalid ( name, name_len ) )
 	{
-		D(("'%s' is not a valid path name", name));
+		D ( ( "'%s' is not a valid path name", name ) );
 
 		error = ERROR_OBJECT_NOT_FOUND;
 		goto out;
 	}
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		error = translate_amiga_name_to_smb_name(name,name_len,sizeof(name));
-		if(error != OK)
+		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
+		if ( error != OK )
 			goto out;
 	}
 
-	error = build_full_path_name(parent_name,name,name_len,&full_name);
-	if(error != OK)
+	error = build_full_path_name ( parent_name, name, name_len, &full_name );
+	if ( error != OK )
 		goto out;
 
 	/* Trying to delete the root directory, are you kidding? */
-	if(strcmp(full_name, SMB_ROOT_DIR_NAME) == SAME)
+	if ( strcmp ( full_name, SMB_ROOT_DIR_NAME ) == SAME )
 	{
-		SHOWMSG("cannot delete the root directory");
+		SHOWMSG ( "cannot delete the root directory" );
 
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
@@ -6153,10 +6022,10 @@ Action_DeleteObject(
 	/* Is there a file handle or file lock attached to this
 	 * object? If so, we'll exit right away.
 	 */
-	error = check_access_mode_collision(full_name,EXCLUSIVE_LOCK);
-	if(error != OK)
+	error = check_access_mode_collision ( full_name, EXCLUSIVE_LOCK );
+	if ( error != OK )
 	{
-		D(("there is still a lock or file attached to '%s'", full_name));
+		D ( ( "there is still a lock or file attached to '%s'", full_name ) );
 		goto out;
 	}
 
@@ -6164,41 +6033,42 @@ Action_DeleteObject(
 	 * in case the directory contents are currently being
 	 * examined, that process is restarted.
 	 */
-	error = get_parent_dir_name(full_name,strlen(full_name),&full_parent_name);
-	if(error != OK)
+	error = get_parent_dir_name ( full_name, strlen ( full_name ), &full_parent_name );
+	if ( error != OK )
 		goto out;
 
-	D(("full_name = '%s'",escape_name(full_name)));
+	D ( ( "full_name = '%s'", escape_name ( full_name ) ) );
 
-	if(smba_open(ServerData,full_name,open_read_only,open_dont_truncate,&file,&error) < 0)
+	if ( smba_open ( ServerData, full_name, open_read_only, open_dont_truncate, &file, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	if(smba_getattr(file,&st,&error) < 0)
+	if ( smba_getattr ( file, &st, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	smba_close(ServerData,file);
+	smba_close ( ServerData, file );
 	file = NULL;
 
-	if(st.is_dir)
+	if ( st.is_dir )
 	{
-		SHOWMSG("removing a directory");
+		SHOWMSG ( "removing a directory" );
 
-		if(smba_rmdir(ServerData,full_name,&error) < 0)
+		if ( smba_rmdir ( ServerData, full_name, &error ) < 0 )
 		{
-			int translated_error;
+			S32 translated_error;
 
-			if(error == error_check_smb_error)
-				translated_error = smb_errno(((struct smb_server *)ServerData)->rcls,((struct smb_server *)ServerData)->err);
+			if ( error == error_check_smb_error )
+				translated_error
+					= smb_errno ( ( (struct smb_server *)ServerData )->rcls, ( (struct smb_server *)ServerData )->err );
 			else
 				translated_error = error;
 
-			D(("that didn't work (error=%ld)", translated_error));
+			D ( ( "that didn't work (error=%ld)", translated_error ) );
 
 			/* This is a little bit difficult to justify since
 			 * the error code may indicate a different cause,
@@ -6212,17 +6082,17 @@ Action_DeleteObject(
 			 * map to either EACCESS or EPERM (we don't use
 			 * the third alternative ENOENT).
 			 */
-			if(translated_error == EACCES || translated_error == EPERM)
+			if ( translated_error == EACCES || translated_error == EPERM )
 			{
-				SHOWMSG("that directory might not be empty");
+				SHOWMSG ( "that directory might not be empty" );
 
 				error = ERROR_DIRECTORY_NOT_EMPTY;
 			}
 			else
 			{
-				SHOWMSG("could be some other problem");
+				SHOWMSG ( "could be some other problem" );
 
-				error = map_errno_to_ioerr(error);
+				error = map_errno_to_ioerr ( error );
 			}
 
 			goto out;
@@ -6230,13 +6100,13 @@ Action_DeleteObject(
 	}
 	else
 	{
-		SHOWMSG("removing a file");
+		SHOWMSG ( "removing a file" );
 
-		if(smba_remove(ServerData,full_name,&error) < 0)
+		if ( smba_remove ( ServerData, full_name, &error ) < 0 )
 		{
-			SHOWVALUE(error);
+			SHOWVALUE ( error );
 
-			error = map_errno_to_ioerr(error);
+			error = map_errno_to_ioerr ( error );
 			goto out;
 		}
 	}
@@ -6244,315 +6114,305 @@ Action_DeleteObject(
 	/* Restart directory scanning for all locks which share
 	 * the parent directory of the object just deleted.
 	 */
-	restart_directory_scanning(user, full_parent_name);
+	restart_directory_scanning ( user, full_parent_name );
 
-	SHOWMSG("done.");
+	SHOWMSG ( "done." );
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	if(file != NULL)
-		smba_close(ServerData,file);
+	if ( file != NULL )
+		smba_close ( ServerData, file );
 
-	free_memory(full_name);
-	free_memory(full_parent_name);
+	free_memory ( full_name );
+	free_memory ( full_parent_name );
 
 	/* This can never be a read protection error (EACCES). */
-	if(error == ERROR_READ_PROTECTED)
+	if ( error == ERROR_READ_PROTECTED )
 		error = ERROR_DELETE_PROTECTED;
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
 static BPTR
-Action_CreateDir(
-	const struct MsgPort *	user,
-	struct FileLock *		parent,
-	const void * 			bcpl_name,
-	LONG *					error_ptr)
+Action_CreateDir ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, S32 * error_ptr )
 {
-	BPTR result = ZERO;
-	STRPTR full_name = NULL;
-	struct LockNode * ln = NULL;
-	STRPTR parent_name;
-	smba_file_t * dir = NULL;
-	TEXT name[MAX_FILENAME_LEN+1];
-	int name_len;
-	STRPTR dir_name,base_name,temp = NULL;
-	int error;
+	BPTR			  result	= ZERO;
+	STR				  full_name = NULL;
+	struct LockNode * ln		= NULL;
+	STR				  parent_name;
+	smba_file_t *	  dir = NULL;
+	char			  name[MAX_FILENAME_LEN + 1];
+	S32				  name_len;
+	STR				  dir_name, base_name, temp = NULL;
+	S32				  error;
 
-	ENTER();
+	ENTER ();
 
-	D(("name = '%b'",MKBADDR(bcpl_name)));
+	D ( ( "name = '%b'", MKBADDR ( bcpl_name ) ) );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(ReadOnly || WriteProtected)
+	if ( ReadOnly || WriteProtected )
 	{
 		error = ERROR_DISK_WRITE_PROTECTED;
 		goto out;
 	}
 
-	if(CANNOT get_parent_name(parent, user, &parent_name, &error))
+	if ( CANNOT get_parent_name ( parent, user, &parent_name, &error ) )
 		goto out;
 
-	name_len = convert_from_bcpl_to_c_string(name,sizeof(name),bcpl_name);
+	name_len = convert_from_bcpl_to_c_string ( name, sizeof ( name ), bcpl_name );
 
-	if(path_name_is_invalid(name, name_len))
+	if ( path_name_is_invalid ( name, name_len ) )
 	{
-		D(("'%s' is not a valid path name", name));
+		D ( ( "'%s' is not a valid path name", name ) );
 
 		error = ERROR_INVALID_COMPONENT_NAME;
 		goto out;
 	}
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		error = translate_amiga_name_to_smb_name(name,name_len,sizeof(name));
-		if(error != OK)
+		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
+		if ( error != OK )
 			goto out;
 	}
 
-	error = build_full_path_name(parent_name,name,name_len,&full_name);
-	if(error != OK)
+	error = build_full_path_name ( parent_name, name, name_len, &full_name );
+	if ( error != OK )
 		goto out;
 
 	/* Trying to overwrite the root directory, are you kidding? */
-	if(strcmp(full_name, SMB_ROOT_DIR_NAME) == SAME)
+	if ( strcmp ( full_name, SMB_ROOT_DIR_NAME ) == SAME )
 	{
-		SHOWMSG("cannot overwrite the root directory");
+		SHOWMSG ( "cannot overwrite the root directory" );
 
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
 	}
 
-	error = split_path_name(full_name,strlen(full_name),&temp,&dir_name,&base_name);
-	if(error != OK)
+	error = split_path_name ( full_name, strlen ( full_name ), &temp, &dir_name, &base_name );
+	if ( error != OK )
 	{
-		D(("could not split path '%s'",escape_name(full_name)));
+		D ( ( "could not split path '%s'", escape_name ( full_name ) ) );
 		goto out;
 	}
 
-	D(("path name = '%s'",escape_name(full_name)));
-	D(("directory name = '%s'", dir_name));
-	D(("base name = '%s'", base_name));
+	D ( ( "path name = '%s'", escape_name ( full_name ) ) );
+	D ( ( "directory name = '%s'", dir_name ) );
+	D ( ( "base name = '%s'", base_name ) );
 
-	ln = allocate_lock_node(EXCLUSIVE_LOCK,full_name,user);
-	if(ln == NULL)
+	ln = allocate_lock_node ( EXCLUSIVE_LOCK, full_name, user );
+	if ( ln == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	if(smba_open(ServerData,dir_name,open_read_only,open_dont_truncate,&dir,&error) < 0)
+	if ( smba_open ( ServerData, dir_name, open_read_only, open_dont_truncate, &dir, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	ASSERT( base_name != NULL );
+	ASSERT ( base_name != NULL );
 
-	if(smba_mkdir(dir,base_name,&error) < 0)
+	if ( smba_mkdir ( dir, base_name, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	smba_close(ServerData,dir);
+	smba_close ( ServerData, dir );
 	dir = NULL;
 
-	D(("full_name = '%s'",escape_name(full_name)));
+	D ( ( "full_name = '%s'", escape_name ( full_name ) ) );
 
-	if(smba_open(ServerData,full_name,open_read_only,open_dont_truncate,&ln->ln_File,&error) < 0)
+	if ( smba_open ( ServerData, full_name, open_read_only, open_dont_truncate, &ln->ln_File, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	add_lock_node(ln);
+	add_lock_node ( ln );
 
-	result = MKBADDR(&ln->ln_FileLock);
-	SHOWPOINTER(&ln->ln_FileLock);
+	result = MKBADDR ( &ln->ln_FileLock );
+	SHOWPOINTER ( &ln->ln_FileLock );
 
 	full_name = NULL;
-	ln = NULL;
-	error = OK;
+	ln		  = NULL;
+	error	  = OK;
 
- out:
+out:
 
-	if(dir != NULL)
-		smba_close(ServerData,dir);
+	if ( dir != NULL )
+		smba_close ( ServerData, dir );
 
-	free_memory(temp);
-	free_memory(full_name);
-	free_memory(ln);
+	free_memory ( temp );
+	free_memory ( full_name );
+	free_memory ( ln );
 
 	/* This can never be a read protection error (EACCES). */
-	if(error == ERROR_READ_PROTECTED)
+	if ( error == ERROR_READ_PROTECTED )
 		error = ERROR_WRITE_PROTECTED;
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
 static BPTR
-Action_LocateObject(
-	const struct MsgPort *	user,
-	struct FileLock *		parent,
-	const void * 			bcpl_name,
-	LONG					mode,
-	LONG *					error_ptr)
+Action_LocateObject ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, S32 mode, S32 * error_ptr )
 {
-	BPTR result = ZERO;
-	STRPTR full_name = NULL;
-	struct LockNode * ln = NULL;
-	STRPTR parent_name;
-	TEXT name[MAX_FILENAME_LEN+1];
-	int name_len;
-	int error;
+	BPTR			  result	= ZERO;
+	STR				  full_name = NULL;
+	struct LockNode * ln		= NULL;
+	STR				  parent_name;
+	char			  name[MAX_FILENAME_LEN + 1];
+	S32				  name_len;
+	S32				  error;
 
-	ENTER();
+	ENTER ();
 
-	D(("name = '%b'",MKBADDR(bcpl_name)));
+	D ( ( "name = '%b'", MKBADDR ( bcpl_name ) ) );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(CANNOT get_parent_name(parent, user, &parent_name, &error))
+	if ( CANNOT get_parent_name ( parent, user, &parent_name, &error ) )
 		goto out;
 
-	name_len = convert_from_bcpl_to_c_string(name,sizeof(name),bcpl_name);
+	name_len = convert_from_bcpl_to_c_string ( name, sizeof ( name ), bcpl_name );
 
-	if(path_name_is_invalid(name, name_len))
+	if ( path_name_is_invalid ( name, name_len ) )
 	{
-		D(("'%s' is not a valid path name", name));
+		D ( ( "'%s' is not a valid path name", name ) );
 
 		error = ERROR_OBJECT_NOT_FOUND;
 		goto out;
 	}
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		error = translate_amiga_name_to_smb_name(name,name_len,sizeof(name));
-		if(error != OK)
+		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
+		if ( error != OK )
 			goto out;
 	}
 
-	error = build_full_path_name(parent_name,name,name_len,&full_name);
-	if(error != OK)
+	error = build_full_path_name ( parent_name, name, name_len, &full_name );
+	if ( error != OK )
 		goto out;
 
-	ln = allocate_lock_node((mode != EXCLUSIVE_LOCK) ? SHARED_LOCK : EXCLUSIVE_LOCK,full_name,user);
-	if(ln == NULL)
+	ln = allocate_lock_node ( ( mode != EXCLUSIVE_LOCK ) ? SHARED_LOCK : EXCLUSIVE_LOCK, full_name, user );
+	if ( ln == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	error = check_access_mode_collision(ln->ln_FullName,ln->ln_FileLock.fl_Access);
-	if(error != OK)
+	error = check_access_mode_collision ( ln->ln_FullName, ln->ln_FileLock.fl_Access );
+	if ( error != OK )
 		goto out;
 
-	if(smba_open(ServerData,ln->ln_FullName,open_read_only,open_dont_truncate,&ln->ln_File,&error) < 0)
+	if ( smba_open ( ServerData, ln->ln_FullName, open_read_only, open_dont_truncate, &ln->ln_File, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	add_lock_node(ln);
+	add_lock_node ( ln );
 
-	result = MKBADDR(&ln->ln_FileLock);
-	SHOWPOINTER(&ln->ln_FileLock);
+	result = MKBADDR ( &ln->ln_FileLock );
+	SHOWPOINTER ( &ln->ln_FileLock );
 
-	SHOWPOINTER(ln->ln_FullName);
+	SHOWPOINTER ( ln->ln_FullName );
 
-	D(("full path name = '%s'",escape_name(ln->ln_FullName)));
+	D ( ( "full path name = '%s'", escape_name ( ln->ln_FullName ) ) );
 
 	full_name = NULL;
-	ln = NULL;
-	error = OK;
+	ln		  = NULL;
+	error	  = OK;
 
- out:
+out:
 
-	free_memory(full_name);
-	free_memory(ln);
+	free_memory ( full_name );
+	free_memory ( ln );
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
 static BPTR
-Action_CopyDir(
-	const struct MsgPort *	user,
-	struct FileLock *		lock,
-	LONG *					error_ptr)
+Action_CopyDir ( const struct MsgPort * user, struct FileLock * lock, S32 * error_ptr )
 {
-	BPTR result = ZERO;
-	STRPTR full_name = NULL;
-	struct LockNode * ln = NULL;
-	const TEXT * source_name;
-	int error;
+	BPTR			  result	= ZERO;
+	STR				  full_name = NULL;
+	struct LockNode * ln		= NULL;
+	CONST_STR		  source_name;
+	S32				  error;
 
-	ENTER();
+	ENTER ();
 
-	SHOWPOINTER(lock);
+	SHOWPOINTER ( lock );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
 	/* Fail fast if the lock is invalid. */
-	if(lock != NULL && lock_is_invalid(lock,&error))
+	if ( lock != NULL && lock_is_invalid ( lock, &error ) )
 		goto out;
 
-	if(lock != NULL)
+#if DEBUG
+	if ( lock != NULL )
 	{
 		const struct LockNode * key = (struct LockNode *)lock->fl_Key;
 
-		D(("lock on '%s'", escape_name(key->ln_FullName)));
+		D ( ( "lock on '%s'", escape_name ( key->ln_FullName ) ) );
 	}
 	else
 	{
-		SHOWMSG("lock on ':' (ZERO lock)");
+		SHOWMSG ( "lock on ':' (ZERO lock)" );
 	}
+#endif
 
 	/* If a specific lock is to be duplicated, then that
 	 * better be a shared lock.
 	 */
-	if(lock != NULL && lock->fl_Access != SHARED_LOCK)
+	if ( lock != NULL && lock->fl_Access != SHARED_LOCK )
 	{
-		SHOWMSG("cannot duplicate exclusive lock");
+		SHOWMSG ( "cannot duplicate exclusive lock" );
 
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
 	}
 
 	/* Duplicate a specific lock? */
-	if(lock != NULL)
+	if ( lock != NULL )
 	{
 		struct LockNode * source;
 
@@ -6570,184 +6430,180 @@ Action_CopyDir(
 		source_name = SMB_ROOT_DIR_NAME;
 	}
 
-	full_name = allocate_and_copy_string(source_name, strlen(source_name));
-	if(full_name == NULL)
+	full_name = allocate_and_copy_string ( source_name, strlen ( source_name ) );
+	if ( full_name == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	ln = allocate_lock_node(SHARED_LOCK,full_name,user);
-	if(ln == NULL)
+	ln = allocate_lock_node ( SHARED_LOCK, full_name, user );
+	if ( ln == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	D(("full_name = '%s'",escape_name(full_name)));
+	D ( ( "full_name = '%s'", escape_name ( full_name ) ) );
 
-	if(smba_open(ServerData,full_name,open_read_only,open_dont_truncate,&ln->ln_File,&error) < 0)
+	if ( smba_open ( ServerData, full_name, open_read_only, open_dont_truncate, &ln->ln_File, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	add_lock_node(ln);
+	add_lock_node ( ln );
 
-	result = MKBADDR(&ln->ln_FileLock);
-	SHOWPOINTER(&ln->ln_FileLock);
+	result = MKBADDR ( &ln->ln_FileLock );
+	SHOWPOINTER ( &ln->ln_FileLock );
 
 	full_name = NULL;
-	ln = NULL;
-	error = OK;
+	ln		  = NULL;
+	error	  = OK;
 
- out:
+out:
 
-	free_memory(full_name);
-	free_memory(ln);
+	free_memory ( full_name );
+	free_memory ( ln );
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_FreeLock(
-	struct FileLock *	lock,
-	LONG *				error_ptr)
+static S32
+Action_FreeLock ( struct FileLock * lock, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	int error = OK;
+	S32 result = DOSFALSE;
+	S32 error  = OK;
 
-	ENTER();
+	ENTER ();
 
-	SHOWPOINTER(lock);
+	SHOWPOINTER ( lock );
 
 	/* Passing ZERO is harmless. But we have to have
 	 * a valid lock if we are to proceed with releasing
 	 * it.
 	 */
-	if(lock != NULL)
+	if ( lock != NULL )
 	{
 		const struct LockNode * key;
-		struct LockNode * found;
-		struct LockNode * ln;
+		struct LockNode *		found;
+#ifdef USE_SPLAY_TREE
 		struct splay_node * sn;
+#else
+		struct LockNode * ln;
+#endif
 
-		if(file_system_disabled)
+		if ( file_system_disabled )
 		{
 			error = ERROR_NO_DISK;
 			goto out;
 		}
 
-		if(lock_is_invalid(lock,&error))
+		if ( lock_is_invalid ( lock, &error ) )
 			goto out;
 
 		found = NULL;
 
 		key = (struct LockNode *)lock->fl_Key;
 
-		D(("lock on '%s'", escape_name(key->ln_FullName)));
+		D ( ( "lock on '%s'", escape_name ( key->ln_FullName ) ) );
 
-		#ifndef USE_SPLAY_TREE
+#ifndef USE_SPLAY_TREE
 		{
-			for(ln = (struct LockNode *)LockList.mlh_Head ;
-				ln->ln_MinNode.mln_Succ != NULL ;
-				ln = (struct LockNode *)ln->ln_MinNode.mln_Succ)
+			for ( ln = (struct LockNode *)LockList.mlh_Head; ln->ln_MinNode.mln_Succ != NULL;
+				  ln = (struct LockNode *)ln->ln_MinNode.mln_Succ )
 			{
-				if(ln == key)
+				if ( ln == key )
 				{
 					found = ln;
 					break;
 				}
 			}
 		}
-		#else
+#else
 		{
-			SHOWMSG("looking up the lock address (what happened to trust?)");
+			SHOWMSG ( "looking up the lock address (what happened to trust?)" );
 
-			sn = splay_tree_find(&LockAddressTree, (splay_key_t)key);
-			if(sn != NULL)
+			sn = splay_tree_find ( &LockAddressTree, (splay_key_t)key );
+			if ( sn != NULL )
 			{
-				SHOWMSG("found it");
+				SHOWMSG ( "found it" );
 
 				found = (struct LockNode *)sn->sn_userdata;
 			}
 			else
 			{
-				SHOWMSG("didn't find it (this should never happen)");
+				SHOWMSG ( "didn't find it (this should never happen)" );
 			}
 		}
-		#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 
 		/* This should never happen. */
-		if(found == NULL)
+		if ( found == NULL )
 		{
 			error = ERROR_INVALID_LOCK;
 			goto out;
 		}
 
-		smba_close(ServerData,found->ln_File);
+		smba_close ( ServerData, found->ln_File );
 
-		remove_lock_node(found);
+		remove_lock_node ( found );
 
-		free_memory(found->ln_FullName);
-		free_memory(found);
+		free_memory ( found->ln_FullName );
+		free_memory ( found );
 	}
 	else
 	{
-		SHOWMSG("lock on ':' (ZERO lock)");
+		SHOWMSG ( "lock on ':' (ZERO lock)" );
 	}
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_SameLock(
-	const struct MsgPort *	user,
-	struct FileLock *		lock1,
-	struct FileLock *		lock2,
-	LONG *					error_ptr)
+static S32
+Action_SameLock ( const struct MsgPort * user, struct FileLock * lock1, struct FileLock * lock2, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	const TEXT * name1;
-	const TEXT * name2;
-	int error = OK;
+	S32		  result = DOSFALSE;
+	CONST_STR name1;
+	CONST_STR name2;
+	S32		  error = OK;
 
-	ENTER();
+	ENTER ();
 
-	SHOWPOINTER(lock1);
-	SHOWPOINTER(lock2);
+	SHOWPOINTER ( lock1 );
+	SHOWPOINTER ( lock2 );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(lock1 != NULL)
+	if ( lock1 != NULL )
 	{
 		struct LockNode * ln;
 
-		if(lock_is_invalid(lock1,&error))
+		if ( lock_is_invalid ( lock1, &error ) )
 			goto out;
 
 		ln = (struct LockNode *)lock1->fl_Key;
 
-		D(("lock1 on '%s'", escape_name(ln->ln_FullName)));
+		D ( ( "lock1 on '%s'", escape_name ( ln->ln_FullName ) ) );
 
 		ln->ln_LastUser = user;
 
@@ -6758,16 +6614,16 @@ Action_SameLock(
 		name1 = SMB_ROOT_DIR_NAME;
 	}
 
-	if(lock2 != NULL)
+	if ( lock2 != NULL )
 	{
 		struct LockNode * ln;
 
-		if(lock_is_invalid(lock2,&error))
+		if ( lock_is_invalid ( lock2, &error ) )
 			goto out;
 
 		ln = (struct LockNode *)lock2->fl_Key;
 
-		D(("lock2 on '%s'", escape_name(ln->ln_FullName)));
+		D ( ( "lock2 on '%s'", escape_name ( ln->ln_FullName ) ) );
 
 		ln->ln_LastUser = user;
 
@@ -6778,292 +6634,282 @@ Action_SameLock(
 		name2 = SMB_ROOT_DIR_NAME;
 	}
 
-	D(("name1 = '%s'",escape_name(name1)));
-	D(("name2 = '%s'",escape_name(name2)));
+	D ( ( "name1 = '%s'", escape_name ( name1 ) ) );
+	D ( ( "name2 = '%s'", escape_name ( name2 ) ) );
 
-	if(compare_names(name1,name2) == SAME)
+	if ( compare_names ( name1, name2 ) == SAME )
 		result = DOSTRUE;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_SetProtect(
-	const struct MsgPort *	user,
-	struct FileLock *		parent,
-	const void * 			bcpl_name,
-	LONG					mask,
-	LONG *					error_ptr)
+static S32
+Action_SetProtect ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, S32 mask, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	STRPTR full_name = NULL;
-	smba_file_t * file = NULL;
-	STRPTR parent_name;
-	TEXT name[MAX_FILENAME_LEN+1];
-	smba_stat_t st;
-	int name_len;
-	int error;
+	S32			  result	= DOSFALSE;
+	STR			  full_name = NULL;
+	smba_file_t * file		= NULL;
+	STR			  parent_name;
+	char		  name[MAX_FILENAME_LEN + 1];
+	smba_stat_t	  st;
+	S32			  name_len;
+	S32			  error;
 
-	ENTER();
+	ENTER ();
 
-	D(("name = '%b'",MKBADDR(bcpl_name)));
+	D ( ( "name = '%b'", MKBADDR ( bcpl_name ) ) );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(ReadOnly || WriteProtected)
+	if ( ReadOnly || WriteProtected )
 	{
 		error = ERROR_DISK_WRITE_PROTECTED;
 		goto out;
 	}
 
-	if(CANNOT get_parent_name(parent, user, &parent_name, &error))
+	if ( CANNOT get_parent_name ( parent, user, &parent_name, &error ) )
 		goto out;
 
-	name_len = convert_from_bcpl_to_c_string(name,sizeof(name),bcpl_name);
+	name_len = convert_from_bcpl_to_c_string ( name, sizeof ( name ), bcpl_name );
 
-	if(path_name_is_invalid(name, name_len))
+	if ( path_name_is_invalid ( name, name_len ) )
 	{
-		D(("'%s' is not a valid path name", name));
+		D ( ( "'%s' is not a valid path name", name ) );
 
 		error = ERROR_OBJECT_NOT_FOUND;
 		goto out;
 	}
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		error = translate_amiga_name_to_smb_name(name,name_len,sizeof(name));
-		if(error != OK)
+		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
+		if ( error != OK )
 			goto out;
 	}
 
-	error = build_full_path_name(parent_name,name,name_len,&full_name);
-	if(error != OK)
+	error = build_full_path_name ( parent_name, name, name_len, &full_name );
+	if ( error != OK )
 		goto out;
 
 	/* Trying to change the protection bits of the root
 	 * directory, are you kidding?
 	 */
-	if(strcmp(full_name, SMB_ROOT_DIR_NAME) == SAME)
+	if ( strcmp ( full_name, SMB_ROOT_DIR_NAME ) == SAME )
 	{
-		SHOWMSG("cannot change protection bits of the root directory");
+		SHOWMSG ( "cannot change protection bits of the root directory" );
 
 		error = ERROR_OBJECT_WRONG_TYPE;
 		goto out;
 	}
 
-	D(("full_name = '%s'",escape_name(full_name)));
+	D ( ( "full_name = '%s'", escape_name ( full_name ) ) );
 
-	if(smba_open(ServerData,full_name,open_writable,open_dont_truncate,&file,&error) < 0)
+	if ( smba_open ( ServerData, full_name, open_writable, open_dont_truncate, &file, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	#if DEBUG
+#if DEBUG
 	{
-		TEXT user_other_bits[11];
-		TEXT owner_bits[9];
-		int i;
+		char user_other_bits[11];
+		char owner_bits[9];
+		S32	 i;
 
-		strlcpy(user_other_bits, "rwed rwed", sizeof(user_other_bits));
+		strlcpy ( user_other_bits, "rwed rwed", sizeof ( user_other_bits ) );
 
-		for(i = 8 ; i < 16 ; i++)
+		for ( i = 8; i < 16; i++ )
 		{
-			if((mask & (1 << i)) == 0)
+			if ( ( mask & ( 1 << i ) ) == 0 )
 			{
-				int offset;
+				S32 offset;
 
-				if(i < 12)
+				if ( i < 12 )
 					offset = 12 - i;
 				else
 					offset = 21 - i;
 
-				ASSERT( 0 <= offset && offset < (int)sizeof(user_other_bits) );
+				ASSERT ( 0 <= offset && offset < (S32)sizeof ( user_other_bits ) );
 
 				user_other_bits[offset - 1] = '-';
 			}
 		}
 
-		strlcpy(owner_bits, "hsparwed", sizeof(owner_bits));
+		strlcpy ( owner_bits, "hsparwed", sizeof ( owner_bits ) );
 
 		/* hspa */
-		for(i = 0 ; i < 4 ; i++)
+		for ( i = 0; i < 4; i++ )
 		{
-			if((mask & (1 << (7 - i))) == 0)
+			if ( ( mask & ( 1 << ( 7 - i ) ) ) == 0 )
 				owner_bits[i] = '-';
 		}
 
 		/* rwed */
-		for(i = 4 ; i < 8 ; i++)
+		for ( i = 4; i < 8; i++ )
 		{
-			if((mask & (1 << (7 - i))) != 0)
+			if ( ( mask & ( 1 << ( 7 - i ) ) ) != 0 )
 				owner_bits[i] = '-';
 		}
 
-		D(("protection bit mask = 0x%08lx (%s %s)",mask,user_other_bits,owner_bits));
+		D ( ( "protection bit mask = 0x%08lx (%s %s)", mask, user_other_bits, owner_bits ) );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
-	memset(&st,0,sizeof(st));
+	memset ( &st, 0, sizeof ( st ) );
 
-	if((mask & FIBF_DELETE) != 0)
+	if ( ( mask & FIBF_DELETE ) != 0 )
 	{
-		SHOWMSG("write/delete protection enabled");
+		SHOWMSG ( "write/delete protection enabled" );
 		st.is_read_only = TRUE;
 	}
 	else
 	{
-		SHOWMSG("write/delete protection disabled");
+		SHOWMSG ( "write/delete protection disabled" );
 	}
 
 	/* Careful: the 'archive' attribute has exactly the opposite
 	 *          meaning in the Amiga and the SMB worlds.
 	 */
-	st.was_changed_since_last_archive = ((mask & FIBF_ARCHIVE) == 0);
+	st.was_changed_since_last_archive = ( ( mask & FIBF_ARCHIVE ) == 0 );
 
-	if(smba_setattr(file,&st,NULL,&error) < 0)
+	if ( smba_setattr ( file, &st, NULL, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	if(file != NULL)
-		smba_close(ServerData,file);
+	if ( file != NULL )
+		smba_close ( ServerData, file );
 
-	free_memory(full_name);
+	free_memory ( full_name );
 
 	/* This can never be a read protection error (EACCES). */
-	if(error == ERROR_READ_PROTECTED)
+	if ( error == ERROR_READ_PROTECTED )
 		error = ERROR_WRITE_PROTECTED;
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_RenameObject(
-	const struct MsgPort *	user,
-	struct FileLock *		source_lock,
-	const void *			source_bcpl_name,
-	struct FileLock *		destination_lock,
-	const void *			destination_bcpl_name,
-	LONG *					error_ptr)
+static S32
+Action_RenameObject ( const struct MsgPort * user, struct FileLock * source_lock, CONST_PTR source_bcpl_name,
+					  struct FileLock * destination_lock, CONST_PTR destination_bcpl_name, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	STRPTR full_source_name = NULL;
-	STRPTR full_destination_name = NULL;
-	STRPTR parent_source_name = NULL;
-	STRPTR parent_destination_name = NULL;
-	TEXT name[MAX_FILENAME_LEN+1];
-	int name_len;
-	STRPTR parent_name;
-	int error;
+	S32	 result					 = DOSFALSE;
+	STR	 full_source_name		 = NULL;
+	STR	 full_destination_name	 = NULL;
+	STR	 parent_source_name		 = NULL;
+	STR	 parent_destination_name = NULL;
+	char name[MAX_FILENAME_LEN + 1];
+	S32	 name_len;
+	STR	 parent_name;
+	S32	 error;
 
-	ENTER();
+	ENTER ();
 
-	D(("source name = '%b'",MKBADDR(source_bcpl_name)));
-	D(("destination name = '%b'",MKBADDR(destination_bcpl_name)));
+	D ( ( "source name = '%b'", MKBADDR ( source_bcpl_name ) ) );
+	D ( ( "destination name = '%b'", MKBADDR ( destination_bcpl_name ) ) );
 
-	SHOWPOINTER(source_lock);
-	SHOWPOINTER(destination_lock);
+	SHOWPOINTER ( source_lock );
+	SHOWPOINTER ( destination_lock );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(ReadOnly || WriteProtected)
+	if ( ReadOnly || WriteProtected )
 	{
 		error = ERROR_DISK_WRITE_PROTECTED;
 		goto out;
 	}
 
-	name_len = convert_from_bcpl_to_c_string(name,sizeof(name),source_bcpl_name);
+	name_len = convert_from_bcpl_to_c_string ( name, sizeof ( name ), source_bcpl_name );
 
-	if(path_name_is_invalid(name, name_len))
+	if ( path_name_is_invalid ( name, name_len ) )
 	{
-		D(("'%s' is not a valid path name", name));
+		D ( ( "'%s' is not a valid path name", name ) );
 
 		error = ERROR_OBJECT_NOT_FOUND;
 		goto out;
 	}
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		error = translate_amiga_name_to_smb_name(name,name_len,sizeof(name));
-		if(error != OK)
+		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
+		if ( error != OK )
 			goto out;
 	}
 
-	if(CANNOT get_parent_name(source_lock, user, &parent_name, &error))
+	if ( CANNOT get_parent_name ( source_lock, user, &parent_name, &error ) )
 		goto out;
 
-	error = build_full_path_name(parent_name,name,name_len,&full_source_name);
-	if(error != OK)
+	error = build_full_path_name ( parent_name, name, name_len, &full_source_name );
+	if ( error != OK )
 		goto out;
 
-	D(("full source path = '%s'",escape_name(full_source_name)));
+	D ( ( "full source path = '%s'", escape_name ( full_source_name ) ) );
 
 	/* Trying to rename the root directory, are you kidding? */
-	if(strcmp(full_source_name, SMB_ROOT_DIR_NAME) == SAME)
+	if ( strcmp ( full_source_name, SMB_ROOT_DIR_NAME ) == SAME )
 	{
-		SHOWMSG("cannot rename the root directory");
+		SHOWMSG ( "cannot rename the root directory" );
 
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
 	}
 
-	name_len = convert_from_bcpl_to_c_string(name,sizeof(name),destination_bcpl_name);
+	name_len = convert_from_bcpl_to_c_string ( name, sizeof ( name ), destination_bcpl_name );
 
-	if(path_name_is_invalid(name, name_len))
+	if ( path_name_is_invalid ( name, name_len ) )
 	{
-		D(("'%s' is not a valid path name", name));
+		D ( ( "'%s' is not a valid path name", name ) );
 
 		error = ERROR_INVALID_COMPONENT_NAME;
 		goto out;
 	}
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		error = translate_amiga_name_to_smb_name(name,name_len,sizeof(name));
-		if(error != OK)
+		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
+		if ( error != OK )
 			goto out;
 	}
 
-	if(CANNOT get_parent_name(destination_lock, user, &parent_name, &error))
+	if ( CANNOT get_parent_name ( destination_lock, user, &parent_name, &error ) )
 		goto out;
 
-	error = build_full_path_name(parent_name,name,name_len,&full_destination_name);
-	if(error != OK)
+	error = build_full_path_name ( parent_name, name, name_len, &full_destination_name );
+	if ( error != OK )
 		goto out;
 
-	D(("full destination path = '%s'",escape_name(full_destination_name)));
+	D ( ( "full destination path = '%s'", escape_name ( full_destination_name ) ) );
 
 	/* Trying to replace the root directory, are you kidding? */
-	if(strcmp(full_destination_name, SMB_ROOT_DIR_NAME) == SAME)
+	if ( strcmp ( full_destination_name, SMB_ROOT_DIR_NAME ) == SAME )
 	{
-		SHOWMSG("cannot replace the root directory");
+		SHOWMSG ( "cannot replace the root directory" );
 
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
@@ -7073,165 +6919,160 @@ Action_RenameObject(
 	 * updating the names in all the file locks and file handles which
 	 * use it.
 	 */
-	error = name_already_in_use(full_source_name);
-	if(error != OK)
+	error = name_already_in_use ( full_source_name );
+	if ( error != OK )
 	{
-		D(("source '%s' is still in use",escape_name(full_source_name)));
+		D ( ( "source '%s' is still in use", escape_name ( full_source_name ) ) );
 
 		goto out;
 	}
 
-	error = name_already_in_use(full_destination_name);
-	if(error != OK)
+	error = name_already_in_use ( full_destination_name );
+	if ( error != OK )
 	{
-		D(("destination '%s' is still in use",escape_name(full_destination_name)));
+		D ( ( "destination '%s' is still in use", escape_name ( full_destination_name ) ) );
 
 		goto out;
 	}
 
-	if(smba_rename(ServerData,full_source_name,full_destination_name,&error) < 0)
+	if ( smba_rename ( ServerData, full_source_name, full_destination_name, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	get_parent_dir_name(full_source_name,strlen(full_source_name),&parent_source_name);
-	get_parent_dir_name(full_destination_name,strlen(full_destination_name),&parent_destination_name);
+	get_parent_dir_name ( full_source_name, strlen ( full_source_name ), &parent_source_name );
+	get_parent_dir_name ( full_destination_name, strlen ( full_destination_name ), &parent_destination_name );
 
 	/* Restart directory scanning in the source directory from which
 	 * the entry was removed unless the entry just changed name, but did
 	 * not move to a different directory.
 	 */
-	if(parent_source_name != NULL && (parent_destination_name == NULL || compare_names(parent_source_name,parent_destination_name) != SAME))
-		restart_directory_scanning(user,parent_source_name);
+	if ( parent_source_name != NULL
+		 && ( parent_destination_name == NULL || compare_names ( parent_source_name, parent_destination_name ) != SAME ) )
+		restart_directory_scanning ( user, parent_source_name );
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	free_memory(full_source_name);
-	free_memory(full_destination_name);
+	free_memory ( full_source_name );
+	free_memory ( full_destination_name );
 
-	free_memory(parent_source_name);
-	free_memory(parent_destination_name);
+	free_memory ( parent_source_name );
+	free_memory ( parent_destination_name );
 
 	/* This can never be a read protection error (EACCES). */
-	if(error == ERROR_READ_PROTECTED)
+	if ( error == ERROR_READ_PROTECTED )
 		error = ERROR_WRITE_PROTECTED;
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_DiskInfo(
-	struct InfoData *	id,
-	LONG *				error_ptr)
+static S32
+Action_DiskInfo ( struct InfoData * id, S32 * error_ptr )
 {
-	LONG result = DOSTRUE;
-	int error = OK;
+	S32 result = DOSTRUE;
+	S32 error  = OK;
 
-	ENTER();
+	ENTER ();
 
-	memset(id,0,sizeof(*id));
+	memset ( id, 0, sizeof ( *id ) );
 
 	/* These defaults (no disk present) will have to do until
 	 * we know better...
 	 */
-	id->id_NumBlocks		= 1;
-	id->id_NumBlocksUsed	= 1;
-	id->id_BytesPerBlock	= 512;
-	id->id_DiskType			= ID_NO_DISK_PRESENT;
-	id->id_DiskState		= ID_WRITE_PROTECTED;
+	id->id_NumBlocks	 = 1;
+	id->id_NumBlocksUsed = 1;
+	id->id_BytesPerBlock = 512;
+	id->id_DiskType		 = ID_NO_DISK_PRESENT;
+	id->id_DiskState	 = ID_WRITE_PROTECTED;
 
-	if(NOT file_system_disabled)
+	if ( NOT file_system_disabled )
 	{
-		LONG num_blocks_free;
-		LONG num_blocks;
-		LONG block_size;
+		S32 num_blocks_free;
+		S32 num_blocks;
+		S32 block_size;
 
-		if(smba_statfs(ServerData,&block_size,&num_blocks,&num_blocks_free,&error) >= 0)
+		if ( smba_statfs ( ServerData, &block_size, &num_blocks, &num_blocks_free, &error ) >= 0 )
 		{
-			if(NOT ReadOnly && NOT WriteProtected)
+			if ( NOT ReadOnly && NOT WriteProtected )
 				id->id_DiskState = ID_VALIDATED;
 
-			SHOWMSG("got the disk data");
-			SHOWVALUE(block_size);
-			SHOWVALUE(num_blocks);
-			SHOWVALUE(num_blocks_free);
+			SHOWMSG ( "got the disk data" );
+			SHOWVALUE ( block_size );
+			SHOWVALUE ( num_blocks );
+			SHOWVALUE ( num_blocks_free );
 
 			/* Pretend that the block size is 512 bytes, if not provided. */
-			if(block_size <= 0)
+			if ( block_size <= 0 )
 				block_size = 512;
 
-			if (block_size < 512)
+			if ( block_size < 512 )
 			{
-				num_blocks		/= (512 / block_size);
-				num_blocks_free	/= (512 / block_size);
+				num_blocks /= ( 512 / block_size );
+				num_blocks_free /= ( 512 / block_size );
 			}
-			else if (block_size > 512)
+			else if ( block_size > 512 )
 			{
-				num_blocks		*= (block_size / 512);
-				num_blocks_free	*= (block_size / 512);
+				num_blocks *= ( block_size / 512 );
+				num_blocks_free *= ( block_size / 512 );
 			}
 
-			id->id_NumBlocks		= num_blocks;
-			id->id_NumBlocksUsed	= num_blocks - num_blocks_free;
-			id->id_BytesPerBlock	= 512;
-			id->id_DiskType			= ID_DOS_DISK;
-			id->id_VolumeNode		= MKBADDR(VolumeNode);
-			id->id_InUse			= NOT (IsListEmpty((struct List *)&FileList) && IsListEmpty((struct List *)&LockList));
+			id->id_NumBlocks	 = num_blocks;
+			id->id_NumBlocksUsed = num_blocks - num_blocks_free;
+			id->id_BytesPerBlock = 512;
+			id->id_DiskType		 = ID_DOS_DISK;
+			id->id_VolumeNode	 = MKBADDR ( VolumeNode );
+			id->id_InUse		 = NOT ( IsMinListEmpty ( &FileList ) && IsMinListEmpty ( &LockList ) );
 
-			if(id->id_NumBlocks == 0)
+			if ( id->id_NumBlocks == 0 )
 				id->id_NumBlocks = 1;
 
-			if(id->id_NumBlocksUsed == 0)
+			if ( id->id_NumBlocksUsed == 0 )
 				id->id_NumBlocksUsed = 1;
 		}
 		else
 		{
-			SHOWMSG("could not get any disk data");
+			SHOWMSG ( "could not get any disk data" );
 
-			error = map_errno_to_ioerr(error);
+			error = map_errno_to_ioerr ( error );
 
 			result = DOSFALSE;
 		}
 	}
 
-	SHOWVALUE(id->id_NumBlocks);
-	SHOWVALUE(id->id_NumBlocksUsed);
-	SHOWVALUE(id->id_BytesPerBlock);
-	SHOWVALUE(id->id_DiskType);
-	SHOWVALUE(id->id_VolumeNode);
-	SHOWVALUE(id->id_InUse);
+	SHOWVALUE ( id->id_NumBlocks );
+	SHOWVALUE ( id->id_NumBlocksUsed );
+	SHOWVALUE ( id->id_BytesPerBlock );
+	SHOWVALUE ( id->id_DiskType );
+	SHOWVALUE ( id->id_VolumeNode );
+	SHOWVALUE ( id->id_InUse );
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
-static LONG
-Action_Info(
-	const struct MsgPort *	user,
-	struct FileLock *		lock,
-	struct InfoData *		id,
-	LONG *					error_ptr)
+static S32
+Action_Info ( const struct MsgPort * user, struct FileLock * lock, struct InfoData * id, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	LONG disk_info_error;
-	int error = OK;
+	S32 result = DOSFALSE;
+	S32 disk_info_error;
+	S32 error = OK;
 
-	ENTER();
+	ENTER ();
 
-	SHOWPOINTER(lock);
+	SHOWPOINTER ( lock );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
@@ -7240,43 +7081,39 @@ Action_Info(
 	/* We need to check if the lock matches the volume node. However,
 	 * a ZERO lock is valid, too.
 	 */
-	if(CANNOT get_parent_name(lock, user, NULL, &error))
+	if ( CANNOT get_parent_name ( lock, user, NULL, &error ) )
 		goto out;
 
-	result = Action_DiskInfo(id,&disk_info_error);
+	result = Action_DiskInfo ( id, &disk_info_error );
 
 	error = disk_info_error;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_ExamineObject(
-	const struct MsgPort *	user,
-	struct FileLock *		lock,
-	struct FileInfoBlock *	fib,
-	LONG *					error_ptr)
+static S32
+Action_ExamineObject ( const struct MsgPort * user, struct FileLock * lock, struct FileInfoBlock * fib, S32 * error_ptr )
 {
 	BOOL is_root_directory = TRUE;
-	LONG result = DOSFALSE;
-	int error = OK;
+	S32	 result			   = DOSFALSE;
+	S32	 error			   = OK;
 
-	ENTER();
+	ENTER ();
 
-	SHOWPOINTER(lock);
+	SHOWPOINTER ( lock );
 
-	memset(fib,0,sizeof(*fib));
+	memset ( fib, 0, sizeof ( *fib ) );
 
 	fib->fib_DiskKey = -1;
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
@@ -7286,83 +7123,83 @@ Action_ExamineObject(
 	 * root directory. Otherwise, it might be a lock on a
 	 * file or directory.
 	 */
-	if(lock != NULL)
+	if ( lock != NULL )
 	{
 		struct LockNode * ln;
-		smba_stat_t st;
+		smba_stat_t		  st;
 
-		if(lock_is_invalid(lock,&error))
+		if ( lock_is_invalid ( lock, &error ) )
 			goto out;
 
 		ln = (struct LockNode *)lock->fl_Key;
 
-		D(("lock on '%s'", escape_name(ln->ln_FullName)));
+		D ( ( "lock on '%s'", escape_name ( ln->ln_FullName ) ) );
 
 		ln->ln_LastUser = user;
 
-		if(smba_getattr(ln->ln_File,&st,&error) < 0)
+		if ( smba_getattr ( ln->ln_File, &st, &error ) < 0 )
 		{
-			SHOWMSG("information not available");
+			SHOWMSG ( "information not available" );
 
-			error = map_errno_to_ioerr(error);
+			error = map_errno_to_ioerr ( error );
 			goto out;
 		}
 
-		D(("ln->ln_FullName = '%s'",escape_name(ln->ln_FullName)));
+		D ( ( "ln->ln_FullName = '%s'", escape_name ( ln->ln_FullName ) ) );
 
 		/* Is this a file or directory rather than the root directory? */
-		if(strcmp(ln->ln_FullName,SMB_ROOT_DIR_NAME) != SAME)
+		if ( strcmp ( ln->ln_FullName, SMB_ROOT_DIR_NAME ) != SAME )
 		{
-			QUAD size_quad;
-			QUAD num_blocks_quad;
-			TEXT translated_name[MAX_FILENAME_LEN+1];
-			const TEXT * name;
-			int name_len;
-			LONG seconds;
+			QUAD	  size_quad;
+			QUAD	  num_blocks_quad;
+			char	  translated_name[MAX_FILENAME_LEN + 1];
+			CONST_STR name;
+			S32		  name_len;
+			S32		  seconds;
 
-			SHOWMSG("file or directory");
+			SHOWMSG ( "file or directory" );
 
 			is_root_directory = FALSE;
 
-			name = get_base_name(ln->ln_FullName,strlen(ln->ln_FullName));
-			name_len = strlen(name);
+			name	 = get_base_name ( ln->ln_FullName, strlen ( ln->ln_FullName ) );
+			name_len = strlen ( name );
 
-			if(NOT ServerData->server.unicode_enabled)
+			if ( NOT ServerData->server.unicode_enabled )
 			{
-				if(name_len >= (int)sizeof(translated_name))
+				if ( name_len >= (S32)sizeof ( translated_name ) )
 				{
-					D(("name is too long (%ld >= %ld)", name_len, sizeof(translated_name)));
+					D ( ( "name is too long (%ld >= %ld)", name_len, sizeof ( translated_name ) ) );
 
 					error = ERROR_BUFFER_OVERFLOW;
 					goto out;
 				}
 
 				/* Length includes the terminating NUL byte. */
-				memcpy(translated_name,name,name_len+1);
+				memcpy ( translated_name, name, name_len + 1 );
 
-				error = translate_smb_name_to_amiga_name(translated_name,name_len,sizeof(translated_name));
-				if(error != OK)
+				error = translate_smb_name_to_amiga_name ( translated_name, name_len, sizeof ( translated_name ) );
+				if ( error != OK )
 				{
-					SHOWMSG("name is not acceptable");
+					SHOWMSG ( "name is not acceptable" );
 					goto out;
 				}
 
-				name = translated_name;
-				name_len = strlen(name);
+				name	 = translated_name;
+				name_len = strlen ( name );
 			}
 
 			/* Check if this is a usable Amiga file or directory name. */
-			error = validate_amigados_file_name(name, name_len);
-			if(error != OK)
+			error = validate_amigados_file_name ( name, name_len );
+			if ( error != OK )
 			{
-				SHOWMSG("name contains unacceptable characters");
+				SHOWMSG ( "name contains unacceptable characters" );
 				goto out;
 			}
 
 			/* Will the name fit? */
-			if(name_len >= (int)sizeof(fib->fib_FileName))
+			if ( name_len >= (S32)sizeof ( fib->fib_FileName ) )
 			{
-				D(("name is too long (%ld >= %ld)", name_len, sizeof(fib->fib_FileName)));
+				D ( ( "name is too long (%ld >= %ld)", name_len, sizeof ( fib->fib_FileName ) ) );
 
 				error = ERROR_BUFFER_OVERFLOW;
 				goto out;
@@ -7371,141 +7208,143 @@ Action_ExamineObject(
 			/* Store the file/directory name in the form expected
 			 * by dos.library.
 			 */
-			convert_from_c_to_bcpl_string(fib->fib_FileName,sizeof(fib->fib_FileName),name,name_len);
+			convert_from_c_to_bcpl_string ( fib->fib_FileName, sizeof ( fib->fib_FileName ), name, name_len );
 
 			/* We pretend that the volume uses 512 bytes per
 			 * block (or in SMB terms: the sector size is
 			 * 512 bytes). The conversion is a bit elaborate
 			 * here...
 			 */
-			size_quad.Low	= st.size_low;
-			size_quad.High	= st.size_high;
+			size_quad.Low  = st.size_low;
+			size_quad.High = st.size_high;
 
 			/* Round up when dividing by 512. */
-			add_64_plus_32_to_64(&size_quad,511,&num_blocks_quad);
-			divide_64_by_32(&num_blocks_quad,512,&num_blocks_quad);
+			add_64_plus_32_to_64 ( &size_quad, 511, &num_blocks_quad );
+			divide_64_by_32 ( &num_blocks_quad, 512, &num_blocks_quad );
 
-			seconds = (st.mtime == 0) ? st.ctime : st.mtime;
+			seconds = ( st.mtime == 0 ) ? st.ctime : st.mtime;
 
-			seconds -= UNIX_TIME_OFFSET + get_time_zone_delta();
-			if(seconds < 0)
+			seconds -= UNIX_TIME_OFFSET + get_time_zone_delta ();
+			if ( seconds < 0 )
 				seconds = 0;
 
-			fib->fib_Date.ds_Days	= (seconds / (24 * 60 * 60));
-			fib->fib_Date.ds_Minute	= (seconds % (24 * 60 * 60)) / 60;
-			fib->fib_Date.ds_Tick	= (seconds % 60) * TICKS_PER_SECOND;
+			fib->fib_Date.ds_Days	= ( seconds / ( 24 * 60 * 60 ) );
+			fib->fib_Date.ds_Minute = ( seconds % ( 24 * 60 * 60 ) ) / 60;
+			fib->fib_Date.ds_Tick	= ( seconds % 60 ) * TICKS_PER_SECOND;
 
-			fib->fib_DirEntryType	= st.is_dir ? ST_USERDIR : ST_FILE;
-			fib->fib_EntryType		= fib->fib_DirEntryType;
-			fib->fib_NumBlocks		= num_blocks_quad.Low;
-			fib->fib_Size			= truncate_64_bit_position(&size_quad);
+			fib->fib_DirEntryType = st.is_dir ? ST_USERDIR : ST_FILE;
+			fib->fib_EntryType	  = fib->fib_DirEntryType;
+			fib->fib_NumBlocks	  = num_blocks_quad.Low;
+			fib->fib_Size		  = truncate_64_bit_position ( &size_quad );
 
-			D(("is read only = %s",st.is_read_only ? "yes" : "no"));
+			D ( ( "is read only = %s", st.is_read_only ? "yes" : "no" ) );
 
-			if(st.is_read_only)
+			if ( st.is_read_only )
 				fib->fib_Protection |= FIBF_DELETE;
 
 			/* Careful: the 'archive' attribute has exactly the opposite
 			 *          meaning in the Amiga and the SMB worlds.
 			 */
-			D(("was changed since last_archive = %s",st.was_changed_since_last_archive ? "yes" : "no"));
+			D ( ( "was changed since last_archive = %s", st.was_changed_since_last_archive ? "yes" : "no" ) );
 
-			if(NOT st.was_changed_since_last_archive)
+			if ( NOT st.was_changed_since_last_archive )
 				fib->fib_Protection |= FIBF_ARCHIVE;
 
-			D(("is directory = %s",st.is_dir ? "yes" : "no"));
+			D ( ( "is directory = %s", st.is_dir ? "yes" : "no" ) );
 
 			/* If this is a directory, make calls to ExNext() possible. */
-			if(st.is_dir)
+			if ( st.is_dir )
 				fib->fib_DiskKey = 0;
 		}
 	}
 	else
 	{
-		SHOWMSG("lock on ':' (ZERO lock)");
+		SHOWMSG ( "lock on ':' (ZERO lock)" );
 	}
 
 	/* So this is actually the root directory? */
-	if(is_root_directory)
+	if ( is_root_directory )
 	{
-		const TEXT * volume_name;
-		int len;
+		CONST_STR volume_name;
+		S32		  len;
 
-		SHOWMSG("root directory");
+		SHOWMSG ( "root directory" );
 
-		ASSERT( VolumeNode != NULL );
+		ASSERT ( VolumeNode != NULL );
 
-		volume_name = BADDR(VolumeNode->dol_Name);
-		len = volume_name[0];
+		volume_name = BADDR ( VolumeNode->dol_Name );
+		len			= volume_name[0];
 
-		SHOWPOINTER(volume_name);
-		SHOWVALUE(len);
+		SHOWPOINTER ( volume_name );
+		SHOWVALUE ( len );
 
-		ASSERT( len < (int)sizeof(fib->fib_FileName) );
+		ASSERT ( len < (S32)sizeof ( fib->fib_FileName ) );
 
 		/* Just don't overrun the buffer. */
-		if(len >= (int)sizeof(fib->fib_FileName))
+		if ( len >= (S32)sizeof ( fib->fib_FileName ) )
 		{
-			D(("root directory name is too long (%ld >= %ld)", len, sizeof(fib->fib_FileName)));
+			D ( ( "root directory name is too long (%ld >= %ld)", len, sizeof ( fib->fib_FileName ) ) );
 
 			error = ERROR_BUFFER_OVERFLOW;
 			goto out;
 		}
 
-		memcpy(&fib->fib_FileName[1],&volume_name[1],len);
+		memcpy ( &fib->fib_FileName[1], &volume_name[1], len );
 		fib->fib_FileName[0] = len;
 
-		fib->fib_DirEntryType	= ST_ROOT;
-		fib->fib_EntryType		= ST_ROOT;
-		fib->fib_NumBlocks		= 1;
-		fib->fib_DiskKey		= 0;
-		fib->fib_Date			= VolumeNode->dol_misc.dol_volume.dol_VolumeDate;
+		fib->fib_DirEntryType = ST_ROOT;
+		fib->fib_EntryType	  = ST_ROOT;
+		fib->fib_NumBlocks	  = 1;
+		fib->fib_DiskKey	  = 0;
+		fib->fib_Date		  = VolumeNode->dol_misc.dol_volume.dol_VolumeDate;
 	}
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
-	D(("fib->fib_FileName = \"%b\"",MKBADDR(fib->fib_FileName)));
-	SHOWVALUE(fib->fib_DirEntryType);
-	SHOWVALUE(fib->fib_NumBlocks);
-	SHOWVALUE(fib->fib_Size);
-	SHOWVALUE(fib->fib_DiskKey);
+	D ( ( "fib->fib_FileName = \"%b\"", MKBADDR ( fib->fib_FileName ) ) );
+	SHOWVALUE ( fib->fib_DirEntryType );
+	SHOWVALUE ( fib->fib_NumBlocks );
+	SHOWVALUE ( fib->fib_Size );
+	SHOWVALUE ( fib->fib_DiskKey );
 
-	#if DEBUG
+#if DEBUG
 	{
 		struct DateTime dat;
-		TEXT date[2 * LEN_DATSTRING],time[2 * LEN_DATSTRING];
+		char			date[2 * LEN_DATSTRING], time[2 * LEN_DATSTRING];
 
-		memset(&dat,0,sizeof(dat));
+		memset ( &dat, 0, sizeof ( dat ) );
 
-		memset(date,0,sizeof(date));
-		memset(time,0,sizeof(time));
+		memset ( date, 0, sizeof ( date ) );
+		memset ( time, 0, sizeof ( time ) );
 
 		dat.dat_Stamp	= fib->fib_Date;
 		dat.dat_Format	= FORMAT_DOS;
-		dat.dat_StrDate	= date;
-		dat.dat_StrTime	= time;
+		dat.dat_StrDate = date;
+		dat.dat_StrTime = time;
 
-		if(DateToStr(&dat))
+		if ( DateToStr ( &dat ) )
 		{
-			D(("days=%ld/minutes=%ld/ticks=%ld: %s %s", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute, fib->fib_Date.ds_Tick, date, time));
+			D ( ( "days=%ld/minutes=%ld/ticks=%ld: %s %s", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute, fib->fib_Date.ds_Tick,
+				  date, time ) );
 		}
 		else
 		{
-			D(("could not convert days=%ld/minutes=%ld/ticks=%ld", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute, fib->fib_Date.ds_Tick));
+			D ( ( "could not convert days=%ld/minutes=%ld/ticks=%ld", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute,
+				  fib->fib_Date.ds_Tick ) );
 		}
 
-		ASSERT( strlen(date) < LEN_DATSTRING );
-		ASSERT( strlen(time) < LEN_DATSTRING );
+		ASSERT ( strlen ( date ) < LEN_DATSTRING );
+		ASSERT ( strlen ( time ) < LEN_DATSTRING );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
@@ -7514,33 +7353,33 @@ Action_ExamineObject(
  * that we do not check the length.
  */
 static BOOL
-name_is_acceptable(const TEXT * name)
+name_is_acceptable ( CONST_STR name )
 {
 	BOOL result = FALSE;
-	int c;
+	S32	 c;
 
 	c = name[0];
 
 	/* Empty names are not acceptable. */
-	if(c == '\0')
+	if ( c == '\0' )
 		goto out;
 
 	/* This takes care of "." and "..". */
-	if(c == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0')))
+	if ( c == '.' && ( name[1] == '\0' || ( name[1] == '.' && name[2] == '\0' ) ) )
 		goto out;
 
 	/* Now for embedded '/', ':' and '\' characters. */
-	while((c = (*name++)) != '\0')
+	while ( ( c = ( *name++ ) ) != '\0' )
 	{
-		if(c == '/' || c == ':' || c == SMB_PATH_SEPARATOR)
+		if ( c == '/' || c == ':' || c == SMB_PATH_SEPARATOR )
 			goto out;
 	}
 
 	result = TRUE;
 
- out:
+out:
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -7552,188 +7391,184 @@ name_is_acceptable(const TEXT * name)
  *
  * Returns FALSE to keep scanning, TRUE to stop scanning.
  */
-static int
-dir_scan_callback_func_exnext(
-	struct FileInfoBlock *	fib,
-	int						unused_fpos,
-	int						nextpos,
-	const TEXT *			name,
-	int						eof,
-	const smba_stat_t *		st)
+static S32
+dir_scan_callback_func_exnext ( struct FileInfoBlock * fib, S32 unused_fpos, S32 nextpos, CONST_STR name, S32 eof,
+								const smba_stat_t * st )
 {
-	int stop_scanning = FALSE;
-	int name_len;
-	LONG seconds;
+	S32	 stop_scanning = FALSE;
+	S32	 name_len;
+	S32	 seconds;
 	QUAD size_quad;
 	QUAD num_blocks_quad;
-	TEXT translated_name[MAX_FILENAME_LEN+1];
+	char translated_name[MAX_FILENAME_LEN + 1];
 
-	ENTER();
+	(void)unused_fpos;
 
-	#if DEBUG
+	ENTER ();
+
+#if DEBUG
 	{
 		QUAD st_size_quad;
 
-		st_size_quad.Low	= st->size_low;
-		st_size_quad.High	= st->size_high;
+		st_size_quad.Low  = st->size_low;
+		st_size_quad.High = st->size_high;
 
-		D((" '%s'",escape_name(name)));
-		D(("   is directory=%s, is read-only=%s, is hidden=%s, size=%s", st->is_dir ? "yes" : "no",st->is_read_only ? "yes" : "no",st->is_hidden ? "yes" : "no",convert_quad_to_string(&st_size_quad)));
-		D(("   nextpos=%ld eof=%ld",nextpos,eof));
+		D ( ( " '%s'", escape_name ( name ) ) );
+		D ( ( "   is directory=%s, is read-only=%s, is hidden=%s, size=%s", st->is_dir ? "yes" : "no",
+			  st->is_read_only ? "yes" : "no", st->is_hidden ? "yes" : "no", convert_quad_to_string ( &st_size_quad ) ) );
+		D ( ( "   nextpos=%ld eof=%ld", nextpos, eof ) );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
 	/* Skip file and drawer names that we wouldn't be
 	 * able to handle in the first place.
 	 */
-	if(NOT name_is_acceptable(name))
+	if ( NOT name_is_acceptable ( name ) )
 	{
-		D(("   name is not acceptable"));
+		D ( ( "   name is not acceptable" ) );
 		goto out;
 	}
 
-	if(st->is_hidden && OmitHidden)
+	if ( st->is_hidden && OmitHidden )
 	{
-		D(("   ignoring hidden directory entry"));
+		D ( ( "   ignoring hidden directory entry" ) );
 		goto out;
 	}
 
-	name_len = strlen(name);
+	name_len = strlen ( name );
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		if(name_len >= (int)sizeof(translated_name))
+		if ( name_len >= (S32)sizeof ( translated_name ) )
 		{
-			D(("   name is too long (%ld >= %ld)", name_len, sizeof(translated_name)));
+			D ( ( "   name is too long (%ld >= %ld)", name_len, sizeof ( translated_name ) ) );
 			goto out;
 		}
 
 		/* Length includes the terminating NUL byte. */
-		memcpy(translated_name,name,name_len+1);
+		memcpy ( translated_name, name, name_len + 1 );
 
-		if(translate_smb_name_to_amiga_name(translated_name,name_len,sizeof(translated_name)) != OK)
+		if ( translate_smb_name_to_amiga_name ( translated_name, name_len, sizeof ( translated_name ) ) != OK )
 		{
-			D(("   name is not acceptable"));
+			D ( ( "   name is not acceptable" ) );
 			goto out;
 		}
 
-		name = translated_name;
-		name_len = strlen(name);
+		name	 = translated_name;
+		name_len = strlen ( name );
 	}
 
 	/* Check if this is a usable Amiga file or directory name. */
-	if(validate_amigados_file_name(name, name_len) != OK)
+	if ( validate_amigados_file_name ( name, name_len ) != OK )
 	{
-		D(("   name contains unacceptable characters"));
+		D ( ( "   name contains unacceptable characters" ) );
 		goto out;
 	}
 
 	/* Is the name too large to fit? */
-	if(name_len >= (int)sizeof(fib->fib_FileName))
+	if ( name_len >= (S32)sizeof ( fib->fib_FileName ) )
 	{
-		D(("   name is too long (%ld >= %ld)", name_len, sizeof(fib->fib_FileName)));
+		D ( ( "   name is too long (%ld >= %ld)", name_len, sizeof ( fib->fib_FileName ) ) );
 		goto out;
 	}
 
 	/* Store the file/directory name in the form expected
 	 * by dos.library.
 	 */
-	convert_from_c_to_bcpl_string(fib->fib_FileName,sizeof(fib->fib_FileName),name,name_len);
+	convert_from_c_to_bcpl_string ( fib->fib_FileName, sizeof ( fib->fib_FileName ), name, name_len );
 
-	D(("   final name = '%b'", MKBADDR(fib->fib_FileName)));
+	D ( ( "   final name = '%b'", MKBADDR ( fib->fib_FileName ) ) );
 
 	/* Convert the size of the file into blocks, with 512 bytes per block. */
-	size_quad.Low	= st->size_low;
-	size_quad.High	= st->size_high;
+	size_quad.Low  = st->size_low;
+	size_quad.High = st->size_high;
 
 	/* Round up when dividing by 512. */
-	add_64_plus_32_to_64(&size_quad,511,&num_blocks_quad);
-	divide_64_by_32(&num_blocks_quad,512,&num_blocks_quad);
+	add_64_plus_32_to_64 ( &size_quad, 511, &num_blocks_quad );
+	divide_64_by_32 ( &num_blocks_quad, 512, &num_blocks_quad );
 
-	fib->fib_DirEntryType	= st->is_dir ? ST_USERDIR : ST_FILE;
-	fib->fib_EntryType		= fib->fib_DirEntryType;
-	fib->fib_NumBlocks		= num_blocks_quad.Low;
-	fib->fib_Size			= truncate_64_bit_position(&size_quad);
+	fib->fib_DirEntryType = st->is_dir ? ST_USERDIR : ST_FILE;
+	fib->fib_EntryType	  = fib->fib_DirEntryType;
+	fib->fib_NumBlocks	  = num_blocks_quad.Low;
+	fib->fib_Size		  = truncate_64_bit_position ( &size_quad );
 
-	if(st->is_read_only)
+	if ( st->is_read_only )
 		fib->fib_Protection |= FIBF_DELETE;
 
 	/* Careful: the 'archive' attribute has exactly the opposite
 	 *          meaning in the Amiga (= was archived) and the SMB
 	 *          worlds (= needs to be archived), respectively.
 	 */
-	if(NOT st->was_changed_since_last_archive)
+	if ( NOT st->was_changed_since_last_archive )
 		fib->fib_Protection |= FIBF_ARCHIVE;
 
 	/* If modification time is 0 use creation time instead (cyfm 2009-03-18). */
-	seconds = (st->mtime == 0) ? st->ctime : st->mtime;
+	seconds = ( st->mtime == 0 ) ? st->ctime : st->mtime;
 
-	seconds -= UNIX_TIME_OFFSET + get_time_zone_delta();
-	if(seconds < 0)
+	seconds -= UNIX_TIME_OFFSET + get_time_zone_delta ();
+	if ( seconds < 0 )
 		seconds = 0;
 
-	fib->fib_Date.ds_Days	= (seconds / (24 * 60 * 60));
-	fib->fib_Date.ds_Minute	= (seconds % (24 * 60 * 60)) / 60;
-	fib->fib_Date.ds_Tick	= (seconds % 60) * TICKS_PER_SECOND;
+	fib->fib_Date.ds_Days	= ( seconds / ( 24 * 60 * 60 ) );
+	fib->fib_Date.ds_Minute = ( seconds % ( 24 * 60 * 60 ) ) / 60;
+	fib->fib_Date.ds_Tick	= ( seconds % 60 ) * TICKS_PER_SECOND;
 
-	#if DEBUG
+#if DEBUG
 	{
 		struct DateTime dat;
-		TEXT date[2 * LEN_DATSTRING],time[2 * LEN_DATSTRING];
+		char			date[2 * LEN_DATSTRING], time[2 * LEN_DATSTRING];
 
-		memset(&dat,0,sizeof(dat));
+		memset ( &dat, 0, sizeof ( dat ) );
 
-		memset(date,0,sizeof(date));
-		memset(time,0,sizeof(time));
+		memset ( date, 0, sizeof ( date ) );
+		memset ( time, 0, sizeof ( time ) );
 
 		dat.dat_Stamp	= fib->fib_Date;
 		dat.dat_Format	= FORMAT_DOS;
-		dat.dat_StrDate	= date;
-		dat.dat_StrTime	= time;
+		dat.dat_StrDate = date;
+		dat.dat_StrTime = time;
 
-		if(DateToStr(&dat))
+		if ( DateToStr ( &dat ) )
 		{
-			D(("   days=%ld/minutes=%ld/ticks=%ld: %s %s", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute, fib->fib_Date.ds_Tick, date, time));
+			D ( ( "   days=%ld/minutes=%ld/ticks=%ld: %s %s", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute,
+				  fib->fib_Date.ds_Tick, date, time ) );
 		}
 		else
 		{
-			D(("   could not convert days=%ld/minutes=%ld/ticks=%ld", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute, fib->fib_Date.ds_Tick));
+			D ( ( "   could not convert days=%ld/minutes=%ld/ticks=%ld", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute,
+				  fib->fib_Date.ds_Tick ) );
 		}
 
-		ASSERT( strlen(date) < LEN_DATSTRING );
-		ASSERT( strlen(time) < LEN_DATSTRING );
+		ASSERT ( strlen ( date ) < LEN_DATSTRING );
+		ASSERT ( strlen ( time ) < LEN_DATSTRING );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
 	/* We received the one single entry which we came for. */
 	stop_scanning = TRUE;
 
- out:
+out:
 
 	fib->fib_DiskKey = eof ? -1 : nextpos;
 
-	RETURN(stop_scanning);
-	return(stop_scanning);
+	RETURN ( stop_scanning );
+	return ( stop_scanning );
 }
 
-static LONG
-Action_ExamineNext(
-	const struct MsgPort *	user,
-	struct FileLock *		lock,
-	struct FileInfoBlock *	fib,
-	LONG *					error_ptr)
+static S32
+Action_ExamineNext ( const struct MsgPort * user, struct FileLock * lock, struct FileInfoBlock * fib, S32 * error_ptr )
 {
 	struct LockNode * ln;
-	LONG result = DOSFALSE;
-	int error = OK;
-	BOOL restart;
-	LONG offset;
+	S32				  result = DOSFALSE;
+	S32				  error	 = OK;
+	BOOL			  restart;
+	S32				  offset;
 
-	ENTER();
+	ENTER ();
 
-	SHOWPOINTER(lock);
+	SHOWPOINTER ( lock );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		fib->fib_DiskKey = -1;
 
@@ -7741,7 +7576,7 @@ Action_ExamineNext(
 		goto out;
 	}
 
-	if(lock_is_invalid(lock,&error))
+	if ( lock_is_invalid ( lock, &error ) )
 	{
 		fib->fib_DiskKey = -1;
 		goto out;
@@ -7749,14 +7584,14 @@ Action_ExamineNext(
 
 	ln = (struct LockNode *)lock->fl_Key;
 
-	D(("lock on '%s'", escape_name(ln->ln_FullName)));
+	D ( ( "lock on '%s'", escape_name ( ln->ln_FullName ) ) );
 
 	ln->ln_LastUser = user;
 
 	/* Is the job finished already? */
-	if(fib->fib_DiskKey == -1)
+	if ( fib->fib_DiskKey == UINT32_MAX )
 	{
-		SHOWMSG("scanning finished.");
+		SHOWMSG ( "scanning finished." );
 		error = ERROR_NO_MORE_ENTRIES;
 		goto out;
 	}
@@ -7765,31 +7600,31 @@ Action_ExamineNext(
 	 * contents. This is tricky at best and may produce
 	 * irritating results :(
 	 */
-	if(ln->ln_RestartExamine)
+	if ( ln->ln_RestartExamine )
 	{
-		offset = 0;
+		offset	= 0;
 		restart = TRUE;
 
 		ln->ln_RestartExamine = FALSE;
 	}
 	else
 	{
-		offset = fib->fib_DiskKey;
+		offset	= fib->fib_DiskKey;
 		restart = FALSE;
 	}
 
-	memset(fib,0,sizeof(*fib));
+	memset ( fib, 0, sizeof ( *fib ) );
 
-	SHOWMSG("calling 'smba_readdir'");
-	SHOWVALUE(offset);
+	SHOWMSG ( "calling 'smba_readdir'" );
+	SHOWVALUE ( offset );
 
-	if (smba_readdir(ln->ln_File,offset,restart,fib,(smba_callback_t)dir_scan_callback_func_exnext,NULL,&error) < 0)
+	if ( smba_readdir ( ln->ln_File, offset, restart, fib, (smba_callback_t)dir_scan_callback_func_exnext, NULL, &error ) < 0 )
 	{
-		SHOWMSG("error whilst scanning");
-		SHOWVALUE(error);
+		SHOWMSG ( "error whilst scanning" );
+		SHOWVALUE ( error );
 		fib->fib_DiskKey = -1;
 
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
@@ -7798,9 +7633,9 @@ Action_ExamineNext(
 	 * returned all the entries available. There are no
 	 * further entries to be delivered.
 	 */
-	if(fib->fib_FileName[0] == '\0')
+	if ( fib->fib_FileName[0] == '\0' )
 	{
-		SHOWMSG("nothing to be read");
+		SHOWMSG ( "nothing to be read" );
 		fib->fib_DiskKey = -1;
 
 		error = ERROR_NO_MORE_ENTRIES;
@@ -7808,14 +7643,14 @@ Action_ExamineNext(
 	}
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
@@ -7825,34 +7660,34 @@ Action_ExamineNext(
  */
 struct ExAllContext
 {
-	struct ExAllData *		ec_Last;		/* Points to last ExAllData
-											 * record, which may need to
-											 * be linked up the next
-											 * record that is added.
-											 */
-	UBYTE *					ec_Buffer;		/* This is the buffer we need
-											 * to fill.
-											 */
-	int						ec_BufferSize;	/* How much room there is in
-											 * the buffer.
-											 */
-	int						ec_RecordSize;	/* Each ExAllData record has the
-											 * same header size, and the
-											 * type of information returned
-											 * controls how large that header
-											 * is. Here is the header size
-											 * we have to use.
-											 */
-	struct ExAllControl *	ec_Control;		/* This was passed to the
-											 * ExAll() function.
-											 */
-	LONG					ec_Type;		/* This was passed to the
-											 * ExAll() function.
-											 */
-	LONG					ec_Error;		/* If the scanning process has to
-											 * be stopped, this is where the
-											 * error returned will go.
-											 */
+	struct ExAllData * ec_Last;		  /* Points to last ExAllData
+									   * record, which may need to
+									   * be linked up the next
+									   * record that is added.
+									   */
+	U8 * ec_Buffer;					  /* This is the buffer we need
+									   * to fill.
+									   */
+	S32 ec_BufferSize;				  /* How much room there is in
+									   * the buffer.
+									   */
+	S32 ec_RecordSize;				  /* Each ExAllData record has the
+									   * same header size, and the
+									   * type of information returned
+									   * controls how large that header
+									   * is. Here is the header size
+									   * we have to use.
+									   */
+	struct ExAllControl * ec_Control; /* This was passed to the
+									   * ExAll() function.
+									   */
+	S32 ec_Type;					  /* This was passed to the
+									   * ExAll() function.
+									   */
+	S32 ec_Error;					  /* If the scanning process has to
+									   * be stopped, this is where the
+									   * error returned will go.
+									   */
 };
 
 /* This function is called for every directory entry the directory scanner
@@ -7863,31 +7698,27 @@ struct ExAllContext
  *
  * Returns FALSE to keep scanning, TRUE to stop scanning.
  */
-static int
-dir_scan_callback_func_exall(
-	struct ExAllContext *	ec,
-	int						current_pos,
-	int						next_pos,
-	const TEXT *			name,
-	int						eof,	/* if true this means that this is the last entry available. */
-	const smba_stat_t *		st)
+static S32
+dir_scan_callback_func_exall ( struct ExAllContext * ec, S32 current_pos, S32 next_pos, CONST_STR name,
+							   S32				   eof, /* if true this means that this is the last entry available. */
+							   const smba_stat_t * st )
 {
-	TEXT translated_name[MAX_FILENAME_LEN+1];
-	int stop_scanning = FALSE;
-	int name_len;
-	int resume_position = next_pos;
-	LONG type = ec->ec_Type;
-	UBYTE * buffer = ec->ec_Buffer;
+	char			   translated_name[MAX_FILENAME_LEN + 1];
+	S32				   stop_scanning = FALSE;
+	S32				   name_len;
+	S32				   resume_position = next_pos;
+	S32				   type			   = ec->ec_Type;
+	U8 *			   buffer		   = ec->ec_Buffer;
 	struct ExAllData * ed;
-	int complete_record_size;
+	S32				   complete_record_size;
 
-	ENTER();
+	ENTER ();
 
 	/* We already delivered the last entry? */
-	if((LONG)ec->ec_Control->eac_LastKey == -1)
+	if ( (S32)ec->ec_Control->eac_LastKey == -1 )
 	{
 		/* We didn't deliver even one entry? */
-		if(ec->ec_Control->eac_Entries == 0)
+		if ( ec->ec_Control->eac_Entries == 0 )
 			ec->ec_Error = ERROR_NO_MORE_ENTRIES;
 
 		eof = TRUE;
@@ -7896,72 +7727,73 @@ dir_scan_callback_func_exall(
 		goto out;
 	}
 
-	#if DEBUG
+#if DEBUG
 	{
 		QUAD st_size_quad;
 
-		st_size_quad.Low	= st->size_low;
-		st_size_quad.High	= st->size_high;
+		st_size_quad.Low  = st->size_low;
+		st_size_quad.High = st->size_high;
 
-		D((" '%s'",escape_name(name)));
-		D(("   is directory=%s, is read-only=%s, is hidden=%s, size=%s", st->is_dir ? "yes" : "no",st->is_read_only ? "yes" : "no",st->is_hidden ? "yes" : "no",convert_quad_to_string(&st_size_quad)));
-		D(("   next_pos=%ld eof=%ld",next_pos,eof));
+		D ( ( " '%s'", escape_name ( name ) ) );
+		D ( ( "   is directory=%s, is read-only=%s, is hidden=%s, size=%s", st->is_dir ? "yes" : "no",
+			  st->is_read_only ? "yes" : "no", st->is_hidden ? "yes" : "no", convert_quad_to_string ( &st_size_quad ) ) );
+		D ( ( "   next_pos=%ld eof=%ld", next_pos, eof ) );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
 	/* Skip file and drawer names that we wouldn't be
 	 * able to handle in the first place.
 	 */
-	if(NOT name_is_acceptable(name))
+	if ( NOT name_is_acceptable ( name ) )
 	{
-		D(("   name is not acceptable"));
+		D ( ( "   name is not acceptable" ) );
 		goto out;
 	}
 
-	if(st->is_hidden && OmitHidden)
+	if ( st->is_hidden && OmitHidden )
 	{
-		D(("   ignoring hidden directory entry"));
+		D ( ( "   ignoring hidden directory entry" ) );
 		goto out;
 	}
 
-	name_len = strlen(name);
+	name_len = strlen ( name );
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		if(name_len >= (int)sizeof(translated_name))
+		if ( name_len >= (S32)sizeof ( translated_name ) )
 		{
-			D(("   name is too long (%ld >= %ld)", name_len, sizeof(translated_name)));
+			D ( ( "   name is too long (%ld >= %ld)", name_len, sizeof ( translated_name ) ) );
 			goto out;
 		}
 
 		/* Length includes the terminating NUL byte. */
-		memcpy(translated_name,name,name_len+1);
+		memcpy ( translated_name, name, name_len + 1 );
 
-		if(translate_smb_name_to_amiga_name(translated_name,name_len,sizeof(translated_name)) != OK)
+		if ( translate_smb_name_to_amiga_name ( translated_name, name_len, sizeof ( translated_name ) ) != OK )
 		{
-			D(("   name cannot be translated"));
+			D ( ( "   name cannot be translated" ) );
 			goto out;
 		}
 
-		name = translated_name;
-		name_len = strlen(name);
+		name	 = translated_name;
+		name_len = strlen ( name );
 	}
 
 	/* Check if this is a usable Amiga file or directory name. */
-	if(validate_amigados_file_name(name, name_len) != OK)
+	if ( validate_amigados_file_name ( name, name_len ) != OK )
 	{
-		D(("   name contains unacceptable characters"));
+		D ( ( "   name contains unacceptable characters" ) );
 		goto out;
 	}
 
 	/* Check if the name matches the pattern provided, if any. */
-	if(ec->ec_Control->eac_MatchString != NULL)
+	if ( ec->ec_Control->eac_MatchString != NULL )
 	{
-		D(("   checking name against match string '%s'", ec->ec_Control->eac_MatchString));
+		D ( ( "   checking name against match string '%s'", ec->ec_Control->eac_MatchString ) );
 
-		if(NOT MatchPatternNoCase(ec->ec_Control->eac_MatchString,(STRPTR)name))
+		if ( NOT MatchPatternNoCase ( ec->ec_Control->eac_MatchString, (STR)name ) )
 		{
-			SHOWMSG("   name does not match");
+			SHOWMSG ( "   name does not match" );
 			goto out;
 		}
 	}
@@ -7970,27 +7802,27 @@ dir_scan_callback_func_exall(
 	 * if necessary stop processing if there is not enough
 	 * room left to store it.
 	 */
-	complete_record_size = ec->ec_RecordSize + name_len+1;
+	complete_record_size = ec->ec_RecordSize + name_len + 1;
 
 	/* All entries need to begin on a word-aligned address,
 	 * which means that we need to pad the entry size to
 	 * a multiple of 2.
 	 */
-	if((complete_record_size % 2) > 0)
+	if ( ( complete_record_size % 2 ) > 0 )
 		complete_record_size++;
 
-	D(("   buffer size left = %ld, record size = %ld",ec->ec_BufferSize,complete_record_size));
+	D ( ( "   buffer size left = %ld, record size = %ld", ec->ec_BufferSize, complete_record_size ) );
 
-	if(complete_record_size > ec->ec_BufferSize)
+	if ( complete_record_size > ec->ec_BufferSize )
 	{
-		SHOWMSG("   not enough room to return this entry");
+		SHOWMSG ( "   not enough room to return this entry" );
 
 		/* If the buffer is still empty, stop the entire process before
 		 * it has really begun. Not even one directory entry will fit...
 		 */
-		if(ec->ec_Control->eac_Entries == 0)
+		if ( ec->ec_Control->eac_Entries == 0 )
 		{
-			SHOWMSG("   this was the first read attempt -- aborting");
+			SHOWMSG ( "   this was the first read attempt -- aborting" );
 
 			ec->ec_Error = ERROR_NO_FREE_STORE;
 
@@ -8017,7 +7849,7 @@ dir_scan_callback_func_exall(
 	/* Fill in this entry. */
 	ed = (struct ExAllData *)buffer;
 
-	ASSERT( (((ULONG)ed) % 2) == 0 );
+	ASSERT ( ( ( (U32)ed ) % 2 ) == 0 );
 
 	/* Until we know better, assume that this will be
 	 * the last list entry.
@@ -8025,99 +7857,99 @@ dir_scan_callback_func_exall(
 	ed->ed_Next = NULL;
 
 	/* Copy the name, including the terminating NUL byte. */
-	ed->ed_Name = (STRPTR)&buffer[ec->ec_RecordSize];
-	memcpy(ed->ed_Name,name,name_len+1);
+	ed->ed_Name = (STR)&buffer[ec->ec_RecordSize];
+	memcpy ( ed->ed_Name, name, name_len + 1 );
 
-	D(("   ed->ed_Name = '%s'", ed->ed_Name));
+	D ( ( "   ed->ed_Name = '%s'", ed->ed_Name ) );
 
 	/* Fill in as many records as were requested. */
-	if(type >= ED_TYPE)
+	if ( type >= ED_TYPE )
 	{
 		ed->ed_Type = st->is_dir ? ST_USERDIR : ST_FILE;
 
-		D(("   type=%ld", ed->ed_Type));
+		D ( ( "   type=%ld", ed->ed_Type ) );
 	}
 
-	if(type >= ED_SIZE)
+	if ( type >= ED_SIZE )
 	{
 		QUAD size_quad;
 
-		size_quad.Low	= st->size_low;
-		size_quad.High	= st->size_high;
+		size_quad.Low  = st->size_low;
+		size_quad.High = st->size_high;
 
-		ed->ed_Size = truncate_64_bit_position(&size_quad);
+		ed->ed_Size = truncate_64_bit_position ( &size_quad );
 
-		D(("   size=%ld", ed->ed_Size));
+		D ( ( "   size=%ld", ed->ed_Size ) );
 	}
 
-	if(type >= ED_PROTECTION)
+	if ( type >= ED_PROTECTION )
 	{
 		ed->ed_Prot = 0;
 
-		D(("   is read only = %s",st->is_read_only ? "yes" : "no"));
+		D ( ( "   is read only = %s", st->is_read_only ? "yes" : "no" ) );
 
-		if(st->is_read_only)
+		if ( st->is_read_only )
 			ed->ed_Prot |= FIBF_DELETE;
 
 		/* Careful: the 'archive' attribute has exactly the opposite
 		 *          meaning in the Amiga and the SMB worlds.
 		 */
-		D(("   was changed since last archive = %s",st->was_changed_since_last_archive ? "yes" : "no"));
+		D ( ( "   was changed since last archive = %s", st->was_changed_since_last_archive ? "yes" : "no" ) );
 
-		if(NOT st->was_changed_since_last_archive)
+		if ( NOT st->was_changed_since_last_archive )
 			ed->ed_Prot |= FIBF_ARCHIVE;
 
-		D(("   protection=0x%08lx", ed->ed_Prot));
+		D ( ( "   protection=0x%08lx", ed->ed_Prot ) );
 	}
 
-	if(type >= ED_DATE)
+	if ( type >= ED_DATE )
 	{
-		LONG seconds;
+		S32 seconds;
 
 		/* If modification time is 0 use creation time instead (cyfm 2009-03-18). */
-		seconds = (st->mtime == 0) ? st->ctime : st->mtime;
+		seconds = ( st->mtime == 0 ) ? st->ctime : st->mtime;
 
-		seconds -= UNIX_TIME_OFFSET + get_time_zone_delta();
-		if(seconds < 0)
+		seconds -= UNIX_TIME_OFFSET + get_time_zone_delta ();
+		if ( seconds < 0 )
 			seconds = 0;
 
-		ed->ed_Days		= (seconds / (24 * 60 * 60));
-		ed->ed_Mins		= (seconds % (24 * 60 * 60)) / 60;
-		ed->ed_Ticks	= (seconds % 60) * TICKS_PER_SECOND;
+		ed->ed_Days	 = ( seconds / ( 24 * 60 * 60 ) );
+		ed->ed_Mins	 = ( seconds % ( 24 * 60 * 60 ) ) / 60;
+		ed->ed_Ticks = ( seconds % 60 ) * TICKS_PER_SECOND;
 
-		#if DEBUG
+#if DEBUG
 		{
 			struct DateTime dat;
-			TEXT date[2 * LEN_DATSTRING],time[2 * LEN_DATSTRING];
+			char			date[2 * LEN_DATSTRING], time[2 * LEN_DATSTRING];
 
-			memset(&dat,0,sizeof(dat));
+			memset ( &dat, 0, sizeof ( dat ) );
 
-			memset(date,0,sizeof(date));
-			memset(time,0,sizeof(time));
+			memset ( date, 0, sizeof ( date ) );
+			memset ( time, 0, sizeof ( time ) );
 
 			dat.dat_Stamp.ds_Days	= ed->ed_Days;
-			dat.dat_Stamp.ds_Minute	= ed->ed_Mins;
+			dat.dat_Stamp.ds_Minute = ed->ed_Mins;
 			dat.dat_Stamp.ds_Tick	= ed->ed_Ticks;
 			dat.dat_Format			= FORMAT_DOS;
 			dat.dat_StrDate			= date;
 			dat.dat_StrTime			= time;
 
-			if(DateToStr(&dat))
+			if ( DateToStr ( &dat ) )
 			{
-				D(("   days=%ld/minutes=%ld/ticks=%ld: %s %s", ed->ed_Days, ed->ed_Mins, ed->ed_Ticks, date, time));
+				D ( ( "   days=%ld/minutes=%ld/ticks=%ld: %s %s", ed->ed_Days, ed->ed_Mins, ed->ed_Ticks, date, time ) );
 			}
 			else
 			{
-				D(("   could not convert days=%ld/minutes=%ld/ticks=%ld", ed->ed_Days, ed->ed_Mins, ed->ed_Ticks));
+				D ( ( "   could not convert days=%ld/minutes=%ld/ticks=%ld", ed->ed_Days, ed->ed_Mins, ed->ed_Ticks ) );
 			}
 
-			ASSERT( strlen(date) < LEN_DATSTRING );
-			ASSERT( strlen(time) < LEN_DATSTRING );
+			ASSERT ( strlen ( date ) < LEN_DATSTRING );
+			ASSERT ( strlen ( time ) < LEN_DATSTRING );
 		}
-		#endif /* DEBUG */
+#endif /* DEBUG */
 	}
 
-	if(type >= ED_COMMENT)
+	if ( type >= ED_COMMENT )
 	{
 		/* If there is no comment, set the comment string
 		 * pointer to NULL. This is documented to be the
@@ -8125,21 +7957,21 @@ dir_scan_callback_func_exall(
 		 */
 		ed->ed_Comment = NULL;
 
-		D(("   comment=NULL"));
+		D ( ( "   comment=NULL" ) );
 	}
 
-	if(type >= ED_OWNER)
+	if ( type >= ED_OWNER )
 	{
 		ed->ed_OwnerUID = ed->ed_OwnerGID = 0;
 
-		D(("   user/gid=0/0"));
+		D ( ( "   user/gid=0/0" ) );
 	}
 
-	if(ec->ec_Control->eac_MatchFunc != NULL)
+	if ( ec->ec_Control->eac_MatchFunc != NULL )
 	{
-		LONG match;
+		S32 match;
 
-		SHOWMSG("   checking if match function accepts the entry");
+		SHOWMSG ( "   checking if match function accepts the entry" );
 
 		/* Note: The order of the parameters passed to the match hook
 		 *       function can be somewhat confusing.
@@ -8157,42 +7989,43 @@ dir_scan_callback_func_exall(
 		 *       function is given below: 1. match function (hook),
 		 *       2. pointer to type, 3. pointer to ExAllData.
 		 */
-		PROFILE_OFF();
+		PROFILE_OFF ();
 
-		match = CallHookPkt(ec->ec_Control->eac_MatchFunc,&type,ed);
+		match = CallHookPkt ( ec->ec_Control->eac_MatchFunc, &type, ed );
 
-		PROFILE_ON();
+		PROFILE_ON ();
 
-		if(NO match)
+		if ( NO match )
 		{
-			SHOWMSG("   match function rejected the entry");
+			SHOWMSG ( "   match function rejected the entry" );
 			goto out;
 		}
 	}
 
-	D(("   registering new entry (total=%ld, space left=%ld)", ec->ec_Control->eac_Entries+1, ec->ec_BufferSize - complete_record_size));
+	D ( ( "   registering new entry (total=%ld, space left=%ld)", ec->ec_Control->eac_Entries + 1,
+		  ec->ec_BufferSize - complete_record_size ) );
 
 	/* Link the previous entry to the current, if there is one. */
-	if(ec->ec_Last != NULL)
+	if ( ec->ec_Last != NULL )
 		ec->ec_Last->ed_Next = ed;
 
 	ec->ec_Last = ed;
 
 	ec->ec_BufferSize -= complete_record_size;
 
-	ASSERT( ec->ec_BufferSize >= 0 );
+	ASSERT ( ec->ec_BufferSize >= 0 );
 
 	ec->ec_Buffer += complete_record_size;
 
 	ec->ec_Control->eac_Entries++;
 
- out:
+out:
 
 	/* Any more entries to deliver or stop right now? */
-	if(eof)
-		SHOWMSG("   that was the last entry");
+	if ( eof )
+		SHOWMSG ( "   that was the last entry" );
 	else
-		SHOWMSG("   more entries may be available");
+		SHOWMSG ( "   more entries may be available" );
 
 	/* If this was the last entry to be delivered (eof != FALSE)
 	 * make sure that the next invocation of this function will
@@ -8202,63 +8035,57 @@ dir_scan_callback_func_exall(
 	 */
 	ec->ec_Control->eac_LastKey = eof ? -1 : resume_position;
 
-	RETURN(stop_scanning);
-	return(stop_scanning);
+	RETURN ( stop_scanning );
+	return ( stop_scanning );
 }
 
-static LONG
-Action_ExamineAll(
-	const struct MsgPort *	last_user,
-	struct FileLock *		lock,
-	UBYTE *					buffer,
-	LONG					buffer_size,
-	LONG					type,
-	struct ExAllControl *	eac,
-	LONG *					error_ptr)
+static S32
+Action_ExamineAll ( const struct MsgPort * last_user, struct FileLock * lock, U8 * buffer, S32 buffer_size, S32 type,
+					struct ExAllControl * eac, S32 * error_ptr )
 {
-	struct ExAllData * ed = (struct ExAllData *)buffer;
-	LONG call_exall_again = DOSFALSE;
+	struct ExAllData *	ed				 = (struct ExAllData *)buffer;
+	S32					call_exall_again = DOSFALSE;
 	struct ExAllContext ec;
-	struct LockNode * ln;
-	int record_size;
-	int error = OK;
-	int eof = FALSE;
-	LONG offset;
-	BOOL restart;
+	struct LockNode *	ln;
+	S32					record_size;
+	S32					error = OK;
+	S32					eof	  = FALSE;
+	S32					offset;
+	BOOL				restart;
 
-	ENTER();
+	ENTER ();
 
-	SHOWPOINTER(lock);
-	SHOWPOINTER(buffer);
-	SHOWVALUE(buffer_size);
-	SHOWVALUE(type);
-	SHOWPOINTER(eac);
-	SHOWVALUE(eac->eac_LastKey);
+	SHOWPOINTER ( lock );
+	SHOWPOINTER ( buffer );
+	SHOWVALUE ( buffer_size );
+	SHOWVALUE ( type );
+	SHOWPOINTER ( eac );
+	SHOWVALUE ( eac->eac_LastKey );
 
 	eac->eac_Entries = 0;
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
 	/* Check if the lock is suitable. */
-	if(lock_is_invalid(lock, &error))
+	if ( lock_is_invalid ( lock, &error ) )
 		goto out;
 
 	ln = (struct LockNode *)lock->fl_Key;
 
-	D(("lock on '%s'", escape_name(ln->ln_FullName)));
+	D ( ( "lock on '%s'", escape_name ( ln->ln_FullName ) ) );
 
 	ln->ln_LastUser = last_user;
 
 	/* The buffer has to be large enough for at
 	 * least the 'next entry' pointer to be stored.
 	 */
-	if(buffer_size < (LONG)sizeof(ed->ed_Next))
+	if ( buffer_size < (S32)sizeof ( ed->ed_Next ) )
 	{
-		D(("buffer is far too short (%ld bytes, minimum is %ld).",buffer_size, sizeof(ed->ed_Next)));
+		D ( ( "buffer is far too short (%ld bytes, minimum is %ld).", buffer_size, sizeof ( ed->ed_Next ) ) );
 
 		error = ERROR_NO_FREE_STORE;
 		goto out;
@@ -8267,9 +8094,9 @@ Action_ExamineAll(
 	/* No next entry yet. */
 	ed->ed_Next = NULL;
 
-	if((LONG)eac->eac_LastKey == -1)
+	if ( (S32)eac->eac_LastKey == -1 )
 	{
-		SHOWMSG("scanning already finished.");
+		SHOWMSG ( "scanning already finished." );
 
 		error = ERROR_NO_MORE_ENTRIES;
 		goto out;
@@ -8278,9 +8105,9 @@ Action_ExamineAll(
 	/* Is this even a valid type parameter? All supported
 	 * type values are > 1.
 	 */
-	if(type < ED_NAME)
+	if ( type < ED_NAME )
 	{
-		D(("type %ld is not supported", type));
+		D ( ( "type %ld is not supported", type ) );
 
 		error = ERROR_BAD_NUMBER;
 		goto out;
@@ -8290,48 +8117,49 @@ Action_ExamineAll(
 	 * entry will always require, with the name not
 	 * taken into account yet.
 	 */
-	switch(type)
+	switch ( type )
 	{
 		case ED_NAME:
 
-			SHOWMSG("type=name");
+			SHOWMSG ( "type=name" );
 
-			record_size = offsetof(struct ExAllData,ed_Name) + sizeof(ed->ed_Name);
+			record_size = offsetof ( struct ExAllData, ed_Name ) + sizeof ( ed->ed_Name );
 			break;
 
 		case ED_TYPE:
 
-			SHOWMSG("type=type");
+			SHOWMSG ( "type=type" );
 
-			record_size = offsetof(struct ExAllData,ed_Type) + sizeof(ed->ed_Type);
+			record_size = offsetof ( struct ExAllData, ed_Type ) + sizeof ( ed->ed_Type );
 			break;
 
 		case ED_SIZE:
 
-			SHOWMSG("type=size");
+			SHOWMSG ( "type=size" );
 
-			record_size = offsetof(struct ExAllData,ed_Size) + sizeof(ed->ed_Size);
+			record_size = offsetof ( struct ExAllData, ed_Size ) + sizeof ( ed->ed_Size );
 			break;
 
 		case ED_PROTECTION:
 
-			SHOWMSG("type=protection");
+			SHOWMSG ( "type=protection" );
 
-			record_size = offsetof(struct ExAllData,ed_Prot) + sizeof(ed->ed_Prot);
+			record_size = offsetof ( struct ExAllData, ed_Prot ) + sizeof ( ed->ed_Prot );
 			break;
 
 		case ED_DATE:
 
-			SHOWMSG("type=date");
+			SHOWMSG ( "type=date" );
 
-			record_size = offsetof(struct ExAllData,ed_Days) + (sizeof(ed->ed_Days) + sizeof(ed->ed_Mins) + sizeof(ed->ed_Ticks));
+			record_size = offsetof ( struct ExAllData, ed_Days )
+						  + ( sizeof ( ed->ed_Days ) + sizeof ( ed->ed_Mins ) + sizeof ( ed->ed_Ticks ) );
 			break;
 
 		case ED_COMMENT:
 
-			SHOWMSG("type=comment");
+			SHOWMSG ( "type=comment" );
 
-			record_size = offsetof(struct ExAllData,ed_Comment) + sizeof(ed->ed_Comment);
+			record_size = offsetof ( struct ExAllData, ed_Comment ) + sizeof ( ed->ed_Comment );
 			break;
 
 		case ED_OWNER:
@@ -8343,88 +8171,89 @@ Action_ExamineAll(
 			 */
 			type = ED_OWNER;
 
-			SHOWMSG("type=owner");
+			SHOWMSG ( "type=owner" );
 
-			record_size = offsetof(struct ExAllData,ed_OwnerUID) + (sizeof(ed->ed_OwnerUID) + sizeof(ed->ed_OwnerGID));
+			record_size
+				= offsetof ( struct ExAllData, ed_OwnerUID ) + ( sizeof ( ed->ed_OwnerUID ) + sizeof ( ed->ed_OwnerGID ) );
 			break;
 	}
 
-	if(buffer_size < record_size)
+	if ( buffer_size < record_size )
 	{
-		D(("buffer is too short (%ld bytes, record size is %ld).",buffer_size, record_size));
+		D ( ( "buffer is too short (%ld bytes, record size is %ld).", buffer_size, record_size ) );
 
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	memset(&ec,0,sizeof(ec));
+	memset ( &ec, 0, sizeof ( ec ) );
 
-	ec.ec_RecordSize	= record_size;
-	ec.ec_Buffer		= buffer;
-	ec.ec_BufferSize	= buffer_size;
-	ec.ec_Control		= eac;
-	ec.ec_Type			= type;
+	ec.ec_RecordSize = record_size;
+	ec.ec_Buffer	 = buffer;
+	ec.ec_BufferSize = buffer_size;
+	ec.ec_Control	 = eac;
+	ec.ec_Type		 = type;
 
-	SHOWVALUE(ec.ec_RecordSize);
+	SHOWVALUE ( ec.ec_RecordSize );
 
 	/* Check if we should restart scanning the directory
 	 * contents. This is tricky at best and may produce
 	 * irritating results :(
 	 */
-	if(ln->ln_RestartExamine)
+	if ( ln->ln_RestartExamine )
 	{
-		SHOWMSG("restarting directory scanning");
+		SHOWMSG ( "restarting directory scanning" );
 
 		restart = TRUE;
-		offset = 0;
+		offset	= 0;
 
 		ln->ln_RestartExamine = FALSE;
 	}
 	else
 	{
 		restart = FALSE;
-		offset = eac->eac_LastKey;
+		offset	= eac->eac_LastKey;
 	}
 
 	/* Start from the top? Check if the lock actually refers to a directory. */
-	if(offset == 0)
+	if ( offset == 0 )
 	{
 		smba_stat_t st;
 
-		SHOWMSG("first invocation");
+		SHOWMSG ( "first invocation" );
 
-		SHOWMSG("getting file attributes");
-		if(smba_getattr(ln->ln_File,&st,&error) < 0)
+		SHOWMSG ( "getting file attributes" );
+		if ( smba_getattr ( ln->ln_File, &st, &error ) < 0 )
 		{
-			SHOWMSG("didn't work");
+			SHOWMSG ( "didn't work" );
 
-			error = map_errno_to_ioerr(error);
+			error = map_errno_to_ioerr ( error );
 			goto out;
 		}
 
-		if(NOT st.is_dir)
+		if ( NOT st.is_dir )
 		{
-			SHOWMSG("lock does not refer to a directory");
+			SHOWMSG ( "lock does not refer to a directory" );
 
 			error = ERROR_OBJECT_WRONG_TYPE;
 			goto out;
 		}
 	}
 
-	SHOWMSG("calling 'smba_readdir'");
-	SHOWVALUE(offset);
+	SHOWMSG ( "calling 'smba_readdir'" );
+	SHOWVALUE ( offset );
 
-	if (smba_readdir(ln->ln_File,offset,restart,&ec,(smba_callback_t)dir_scan_callback_func_exall,&eof,&error) < 0)
+	if ( smba_readdir ( ln->ln_File, offset, restart, &ec, (smba_callback_t)dir_scan_callback_func_exall, &eof, &error ) < 0 )
 	{
-		D(("error whilst scanning (errno=%ld)", error));
+		D ( ( "error whilst scanning (errno=%ld)", error ) );
 
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 	/* Did dir_scan_callback_func_exall() run into trouble? */
-	else if (ec.ec_Error != OK)
+	else if ( ec.ec_Error != OK )
 	{
-		D(("error whilst scanning (ioerr=%ld)", ec.ec_Error));
+		D ( ( "error whilst scanning (ioerr=%ld)", ec.ec_Error ) );
 
 		error = ec.ec_Error;
 		goto out;
@@ -8436,167 +8265,155 @@ Action_ExamineAll(
 	 * in reading anything at all, this means that we have to
 	 * throw in the towel...
 	 */
-	if(eac->eac_Entries == 0 && (LONG)ec.ec_Control->eac_LastKey == -1)
+	if ( eac->eac_Entries == 0 && (S32)ec.ec_Control->eac_LastKey == -1 )
 	{
-		SHOWMSG("nothing more to be read");
+		SHOWMSG ( "nothing more to be read" );
 
 		error = ERROR_NO_MORE_ENTRIES;
 		goto out;
 	}
 
-	ASSERT( ec.ec_Buffer <= &buffer[buffer_size] );
+	ASSERT ( ec.ec_Buffer <= &buffer[buffer_size] );
 
-	SHOWMSG("ok");
+	SHOWMSG ( "ok" );
 
 	call_exall_again = DOSTRUE;
-	error = OK;
+	error			 = OK;
 
- out:
+out:
 
 	/* Don't allow ExAll() to call smba_readdir() again. */
-	if(call_exall_again == DOSFALSE)
+	if ( call_exall_again == DOSFALSE )
 	{
 		eac->eac_Entries = 0;
-		eac->eac_LastKey = (ULONG)-1;
+		eac->eac_LastKey = (U32)-1;
 	}
 
-	#if DEBUG
+#if DEBUG
 	{
-		int num_entries_found = 0;
+		S32 num_entries_found = 0;
 
-		D(("number of entries available = %ld, call ExAll() again = %s",eac->eac_Entries, call_exall_again ? "yes": "no"));
+		D ( ( "number of entries available = %ld, call ExAll() again = %s", eac->eac_Entries,
+			  call_exall_again ? "yes" : "no" ) );
 
-		if(call_exall_again && eac->eac_Entries > 0)
+		if ( call_exall_again && eac->eac_Entries > 0 )
 		{
 			do
 			{
-				SHOWSTRING(ed->ed_Name);
+				SHOWSTRING ( ed->ed_Name );
 				num_entries_found++;
 
 				ed = ed->ed_Next;
-			}
-			while(ed != NULL);
+			} while ( ed != NULL );
 		}
 
-		ASSERT( eac->eac_Entries == num_entries_found );
+		ASSERT ( eac->eac_Entries == (U32)num_entries_found );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(call_exall_again);
-	return(call_exall_again);
+	RETURN ( call_exall_again );
+	return ( call_exall_again );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_ExamineAllEnd(
-	const struct MsgPort *	last_user,
-	struct FileLock *		lock,
-	UBYTE *					buffer,
-	LONG					buffer_size,
-	LONG					type,
-	struct ExAllControl *	eac,
-	LONG *					error_ptr)
+static S32
+Action_ExamineAllEnd ( const struct MsgPort * last_user, struct FileLock * lock, struct ExAllControl * eac, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
+	S32				  result = DOSFALSE;
 	struct LockNode * ln;
-	int error = OK;
+	S32				  error = OK;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
 	/* Check if the lock is suitable. */
-	if(lock_is_invalid(lock,&error))
+	if ( lock_is_invalid ( lock, &error ) )
 		goto out;
 
 	ln = (struct LockNode *)lock->fl_Key;
 
-	D(("lock on '%s'", escape_name(ln->ln_FullName)));
+	D ( ( "lock on '%s'", escape_name ( ln->ln_FullName ) ) );
 
 	ln->ln_LastUser = last_user;
 
 	/* Make Action_ExamineAll() return no more entries. */
-	eac->eac_LastKey = (ULONG)-1;
+	eac->eac_LastKey = (U32)-1;
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_Find(
-	const struct MsgPort *	user,
-	LONG					action,
-	struct FileHandle *		fh,
-	struct FileLock *		parent,
-	const void *			bcpl_name,
-	LONG *					error_ptr)
+static S32
+Action_Find ( const struct MsgPort * user, S32 action, struct FileHandle * fh, struct FileLock * parent, CONST_PTR bcpl_name,
+			  S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	STRPTR parent_path = NULL;
-	STRPTR full_name = NULL;
-	struct FileNode * fn = NULL;
-	STRPTR parent_name;
-	TEXT name[MAX_FILENAME_LEN+1];
-	int name_len;
-	BOOL create_new_file = FALSE;
-	STRPTR temp = NULL;
-	smba_stat_t st;
-	int error;
+	S32				  result	  = DOSFALSE;
+	STR				  parent_path = NULL;
+	STR				  full_name	  = NULL;
+	struct FileNode * fn		  = NULL;
+	STR				  parent_name;
+	char			  name[MAX_FILENAME_LEN + 1];
+	S32				  name_len;
+	BOOL			  create_new_file = FALSE;
+	STR				  temp			  = NULL;
+	smba_stat_t		  st;
+	S32				  error;
 
-	ENTER();
+	ENTER ();
 
-	switch(action)
+	switch ( action )
 	{
 		case ACTION_FINDINPUT:
 
-			D(("ACTION_FINDINPUT [Open(\"%b\",MODE_OLDFILE)]",MKBADDR(bcpl_name)));
+			D ( ( "ACTION_FINDINPUT [Open(\"%b\",MODE_OLDFILE)]", MKBADDR ( bcpl_name ) ) );
 			break;
 
 		case ACTION_FINDOUTPUT:
 
-			D(("ACTION_FINDOUTPUT [Open(\"%b\",MODE_NEWFILE)]",MKBADDR(bcpl_name)));
+			D ( ( "ACTION_FINDOUTPUT [Open(\"%b\",MODE_NEWFILE)]", MKBADDR ( bcpl_name ) ) );
 
 			create_new_file = TRUE;
 			break;
 
 		case ACTION_FINDUPDATE:
 
-			D(("ACTION_FINDUPDATE [Open(\"%b\",MODE_READWRITE)]",MKBADDR(bcpl_name)));
+			D ( ( "ACTION_FINDUPDATE [Open(\"%b\",MODE_READWRITE)]", MKBADDR ( bcpl_name ) ) );
 			break;
 	}
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(CANNOT get_parent_name(parent, user, &parent_name, &error))
+	if ( CANNOT get_parent_name ( parent, user, &parent_name, &error ) )
 		goto out;
 
-	name_len = convert_from_bcpl_to_c_string(name,sizeof(name),bcpl_name);
+	name_len = convert_from_bcpl_to_c_string ( name, sizeof ( name ), bcpl_name );
 
-	if(path_name_is_invalid(name, name_len))
+	if ( path_name_is_invalid ( name, name_len ) )
 	{
-		D(("'%s' is not a valid path name", name));
+		D ( ( "'%s' is not a valid path name", name ) );
 
-		if(action == ACTION_FINDINPUT)
+		if ( action == ACTION_FINDINPUT )
 			error = ERROR_OBJECT_NOT_FOUND;
 		else
 			error = ERROR_INVALID_COMPONENT_NAME;
@@ -8604,95 +8421,96 @@ Action_Find(
 		goto out;
 	}
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		error = translate_amiga_name_to_smb_name(name,name_len,sizeof(name));
-		if(error != OK)
+		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
+		if ( error != OK )
 			goto out;
 	}
 
-	error = build_full_path_name(parent_name,name,name_len,&full_name);
-	if(error != OK)
+	error = build_full_path_name ( parent_name, name, name_len, &full_name );
+	if ( error != OK )
 		goto out;
 
 	/* Trying to open the root directory? */
-	if(strcmp(full_name, SMB_ROOT_DIR_NAME) == SAME)
+	if ( strcmp ( full_name, SMB_ROOT_DIR_NAME ) == SAME )
 	{
-		SHOWMSG("cannot open the root directory");
+		SHOWMSG ( "cannot open the root directory" );
 
 		error = ERROR_OBJECT_WRONG_TYPE;
 		goto out;
 	}
 
-	fn = allocate_file_node((action == ACTION_FINDOUTPUT) ? EXCLUSIVE_LOCK : SHARED_LOCK,full_name,fh,NULL);
-	if(fn == NULL)
+	fn = allocate_file_node ( ( action == ACTION_FINDOUTPUT ) ? EXCLUSIVE_LOCK : SHARED_LOCK, full_name, fh, NULL );
+	if ( fn == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	error = check_access_mode_collision(full_name,fn->fn_Mode);
-	if(error != OK)
+	error = check_access_mode_collision ( full_name, fn->fn_Mode );
+	if ( error != OK )
 		goto out;
 
-	D(("full path name = '%s'",escape_name(fn->fn_FullName)));
+	D ( ( "full path name = '%s'", escape_name ( fn->fn_FullName ) ) );
 
 	/* Open an existing file for write access, create it if
 	 * it doesn't exist yet?
 	 */
-	if(action == ACTION_FINDUPDATE)
+	if ( action == ACTION_FINDUPDATE )
 	{
-		D(("trying to open '%s' for write access, no truncation", full_name));
+		D ( ( "trying to open '%s' for write access, no truncation", full_name ) );
 
-		if(smba_open(ServerData,full_name,open_writable,open_dont_truncate,&fn->fn_File,&error) < 0)
+		if ( smba_open ( ServerData, full_name, open_writable, open_dont_truncate, &fn->fn_File, &error ) < 0 )
 		{
-			int translated_error;
+			S32 translated_error;
 
-			if(error == error_check_smb_error)
-				translated_error = smb_errno(((struct smb_server *)ServerData)->rcls,((struct smb_server *)ServerData)->err);
+			if ( error == error_check_smb_error )
+				translated_error
+					= smb_errno ( ( (struct smb_server *)ServerData )->rcls, ( (struct smb_server *)ServerData )->err );
 			else
 				translated_error = error;
 
-			if(translated_error == ENOENT)
+			if ( translated_error == ENOENT )
 			{
 				/* We couldn't open an existing file, so we'll have to create one. */
 				create_new_file = TRUE;
 
-				SHOWMSG("file didn't open, so we'll try to create it without truncating it now");
+				SHOWMSG ( "file didn't open, so we'll try to create it without truncating it now" );
 			}
 		}
 	}
 
 	/* Create a new file for MODE_NEWFILE or MODE_READWRITE? */
-	if(create_new_file)
+	if ( create_new_file )
 	{
-		STRPTR dir_name,base_name;
+		STR			  dir_name, base_name;
 		smba_file_t * dir;
 
-		if(ReadOnly || WriteProtected)
+		if ( ReadOnly || WriteProtected )
 		{
 			error = ERROR_DISK_WRITE_PROTECTED;
 			goto out;
 		}
 
-		error = split_path_name(full_name,strlen(full_name),&temp,&dir_name,&base_name);
-		if(error != OK)
+		error = split_path_name ( full_name, strlen ( full_name ), &temp, &dir_name, &base_name );
+		if ( error != OK )
 		{
-			D(("could not split path '%s'",escape_name(full_name)));
+			D ( ( "could not split path '%s'", escape_name ( full_name ) ) );
 			goto out;
 		}
 
-		SHOWMSG("creating a file; finding parent path first");
-		D(("dir_name = '%s'",escape_name(dir_name)));
+		SHOWMSG ( "creating a file; finding parent path first" );
+		D ( ( "dir_name = '%s'", escape_name ( dir_name ) ) );
 
-		if(smba_open(ServerData,dir_name,open_read_only,open_dont_truncate,&dir,&error) < 0)
+		if ( smba_open ( ServerData, dir_name, open_read_only, open_dont_truncate, &dir, &error ) < 0 )
 		{
-			error = map_errno_to_ioerr(error);
+			error = map_errno_to_ioerr ( error );
 			goto out;
 		}
 
-		SHOWMSG("now trying to create the file");
-		D(("base name = '%s'",escape_name(base_name)));
+		SHOWMSG ( "now trying to create the file" );
+		D ( ( "base name = '%s'", escape_name ( base_name ) ) );
 
 		/* Try to create a new file if it does not exist, but if
 		 * it exists, can be opened and MODE_NEWFILE is used, set
@@ -8701,15 +8519,15 @@ Action_Find(
 		 * We don't care yet if it can be created, as the real test
 		 * will be in opening the file.
 		 */
-		smba_create(dir,base_name,action == ACTION_FINDOUTPUT,&error);
+		smba_create ( dir, base_name, action == ACTION_FINDOUTPUT, &error );
 
-		smba_close(ServerData,dir);
+		smba_close ( ServerData, dir );
 	}
 
 	/* The file may have been opened for ACTION_FINDUPDATE already,
 	 * so don't reopen it by mistake.
 	 */
-	if(fn->fn_File == NULL)
+	if ( fn->fn_File == NULL )
 	{
 		/* Open the file for read access if MODE_OLDFILE is used and
 		 * for write access if MODE_NEWFILE or MODE_READWRITE
@@ -8718,9 +8536,11 @@ Action_Find(
 		 * If the file opens and MODE_NEWFILE is used, set the
 		 * file size to 0.
 		 */
-		if(smba_open(ServerData,full_name,(action != ACTION_FINDINPUT),(action == ACTION_FINDOUTPUT),&fn->fn_File,&error) < 0)
+		if ( smba_open ( ServerData, full_name, ( action != ACTION_FINDINPUT ), ( action == ACTION_FINDOUTPUT ), &fn->fn_File,
+						 &error )
+			 < 0 )
 		{
-			error = map_errno_to_ioerr(error);
+			error = map_errno_to_ioerr ( error );
 			goto out;
 		}
 	}
@@ -8728,188 +8548,181 @@ Action_Find(
 	/* Make sure that we ended opening a file, and not a directory.
 	 * Embarrassing questions might otherwise be asked later...
 	 */
-	if(smba_getattr(fn->fn_File,&st,&error) < 0)
+	if ( smba_getattr ( fn->fn_File, &st, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	if(st.is_dir)
+	if ( st.is_dir )
 	{
-		D(("ouch: '%s' is a directory, not a file",escape_name(full_name)));
+		D ( ( "ouch: '%s' is a directory, not a file", escape_name ( full_name ) ) );
 
 		error = ERROR_OBJECT_WRONG_TYPE;
 		goto out;
 	}
 
-	D(("all clear: '%s' is a file and not a directory",escape_name(full_name)));
+	D ( ( "all clear: '%s' is a file and not a directory", escape_name ( full_name ) ) );
 
-	fh->fh_Arg1 = (LONG)fn;
+	fh->fh_Arg1 = (S32)fn;
 
-	add_file_node(fn);
+	add_file_node ( fn );
 
 	result = DOSTRUE;
 
 	full_name = NULL;
-	fn = NULL;
-	error = OK;
+	fn		  = NULL;
+	error	  = OK;
 
- out:
+out:
 
-	free_memory(temp);
-	free_memory(full_name);
-	free_memory(fn);
-	free_memory(parent_path);
+	free_memory ( temp );
+	free_memory ( full_name );
+	free_memory ( fn );
+	free_memory ( parent_path );
 
 	/* This can never be a read protection error (EACCES) for
 	 * ACTION_FINDOUTPUT.
 	 */
-	if(error == ERROR_READ_PROTECTED && action == ACTION_FINDOUTPUT)
+	if ( error == ERROR_READ_PROTECTED && action == ACTION_FINDOUTPUT )
 		error = ERROR_WRITE_PROTECTED;
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_Read(
-	struct FileNode *	fn,
-	APTR				mem,
-	LONG				length,
-	LONG *				error_ptr)
+static S32
+Action_Read ( struct FileNode * fn, PTR mem, S32 length, S32 * error_ptr )
 {
-	LONG result = 0;
-	int error = OK;
+	S32 result = 0;
+	S32 error  = OK;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
-	SHOWVALUE(length);
+	SHOWVALUE ( length );
 
-	if(length > 0)
+	if ( length > 0 )
 	{
-		result = smba_read(fn->fn_File,mem,length,&fn->fn_OffsetQuad,&error);
-		if(result < 0)
+		result = smba_read ( fn->fn_File, mem, length, &fn->fn_OffsetQuad, &error );
+		if ( result < 0 )
 		{
-			error = map_errno_to_ioerr(error);
+			error = map_errno_to_ioerr ( error );
 
 			result = -1;
 			goto out;
 		}
 
-		add_64_plus_32_to_64(&fn->fn_OffsetQuad, result, &fn->fn_OffsetQuad);
+		add_64_plus_32_to_64 ( &fn->fn_OffsetQuad, result, &fn->fn_OffsetQuad );
 	}
 
 	error = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_Write(
-	struct FileNode *	fn,
-	APTR				mem,
-	LONG				length,
-	LONG *				error_ptr)
+static S32
+Action_Write ( struct FileNode * fn, PTR mem, S32 length, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	int error = OK;
+	S32 result = DOSFALSE;
+	S32 error  = OK;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(ReadOnly || WriteProtected)
+	if ( ReadOnly || WriteProtected )
 	{
 		error = ERROR_DISK_WRITE_PROTECTED;
 		goto out;
 	}
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
-	SHOWVALUE(length);
+	SHOWVALUE ( length );
 
-	if(length > 0)
+	if ( length > 0 )
 	{
-		result = smba_write(fn->fn_File,mem,length,&fn->fn_OffsetQuad,&error);
-		if(result < 0)
+		result = smba_write ( fn->fn_File, mem, length, &fn->fn_OffsetQuad, &error );
+		if ( result < 0 )
 		{
-			error = map_errno_to_ioerr(error);
+			error = map_errno_to_ioerr ( error );
 
 			result = -1;
 			goto out;
 		}
 
-		add_64_plus_32_to_64(&fn->fn_OffsetQuad, result, &fn->fn_OffsetQuad);
+		add_64_plus_32_to_64 ( &fn->fn_OffsetQuad, result, &fn->fn_OffsetQuad );
 	}
 
 	error = OK;
 
- out:
+out:
 
 	/* This can never be a read protection error (EACCES). */
-	if(error == ERROR_READ_PROTECTED)
+	if ( error == ERROR_READ_PROTECTED )
 		error = ERROR_WRITE_PROTECTED;
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_End(
-	struct FileNode *	which_fn,
-	LONG *				error_ptr)
+static S32
+Action_End ( struct FileNode * which_fn, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	struct FileNode * fn;
+	S32				  result = DOSFALSE;
 	struct FileNode * found;
+#ifdef USE_SPLAY_TREE
 	struct splay_node * sn;
-	int error = OK;
+#else
+	struct FileNode * fn;
+#endif
+	S32 error = OK;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(file_is_invalid(which_fn,&error))
+	if ( file_is_invalid ( which_fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(which_fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( which_fn->fn_FullName ) ) );
 
 	/* Make sure that the file is still open. This is to avoid
 	 * trouble if the client ends up trying to close the
@@ -8917,48 +8730,47 @@ Action_End(
 	 */
 	found = NULL;
 
-	#ifndef USE_SPLAY_TREE
+#ifndef USE_SPLAY_TREE
 	{
-		for(fn = (struct FileNode *)FileList.mlh_Head ;
-		    fn->fn_MinNode.mln_Succ != NULL ;
-		    fn = (struct FileNode *)fn->fn_MinNode.mln_Succ)
+		for ( fn = (struct FileNode *)FileList.mlh_Head; fn->fn_MinNode.mln_Succ != NULL;
+			  fn = (struct FileNode *)fn->fn_MinNode.mln_Succ )
 		{
-			if(fn == which_fn)
+			if ( fn == which_fn )
 			{
 				found = fn;
 				break;
 			}
 		}
 	}
-	#else
+#else
 	{
-		SHOWMSG("looking up the file address (what happened to trust?)");
+		SHOWMSG ( "looking up the file address (what happened to trust?)" );
 
-		sn = splay_tree_find(&FileAddressTree, (splay_key_t)which_fn);
-		if(sn != NULL)
+		sn = splay_tree_find ( &FileAddressTree, (splay_key_t)which_fn );
+		if ( sn != NULL )
 		{
-			SHOWMSG("found it");
+			SHOWMSG ( "found it" );
 
 			found = (struct FileNode *)sn->sn_userdata;
 		}
 		else
 		{
-			SHOWMSG("didn't find it (this should never happen)");
+			SHOWMSG ( "didn't find it (this should never happen)" );
 		}
 	}
-	#endif /* USE_SPLAY_TREE */
+#endif /* USE_SPLAY_TREE */
 
-	if(found == NULL)
+	if ( found == NULL )
 	{
-		SHOWMSG("file not known");
+		SHOWMSG ( "file not known" );
 
 		error = ERROR_INVALID_LOCK;
 		goto out;
 	}
 
-	remove_file_node(found);
+	remove_file_node ( found );
 
-	smba_close(ServerData,found->fn_File);
+	smba_close ( ServerData, found->fn_File );
 
 	/* This will make the file_is_invalid() tests return
 	 * TRUE, which should make it easier to detect
@@ -8967,57 +8779,53 @@ Action_End(
 	 */
 	found->fn_Magic = 0;
 
-	free_memory(found->fn_FullName);
-	free_memory(found);
+	free_memory ( found->fn_FullName );
+	free_memory ( found );
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_Seek(
-	struct FileNode *	fn,
-	LONG				position,
-	LONG				mode,
-	LONG *				error_ptr)
+static S32
+Action_Seek ( struct FileNode * fn, S32 position, S32 mode, S32 * error_ptr )
 {
-	QUAD previous_position_quad;
-	QUAD reference_position_quad;
-	QUAD new_position_quad;
-	LONG result = -1;
+	QUAD		previous_position_quad;
+	QUAD		reference_position_quad;
+	QUAD		new_position_quad;
+	S32			result = -1;
 	smba_stat_t st;
-	int error;
+	S32			error;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
 	previous_position_quad = fn->fn_OffsetQuad;
 
-	switch(mode)
+	switch ( mode )
 	{
 		case OFFSET_BEGINNING:
 
-			reference_position_quad.Low		= 0;
-			reference_position_quad.High	= 0;
+			reference_position_quad.Low	 = 0;
+			reference_position_quad.High = 0;
 
 			break;
 
@@ -9029,30 +8837,30 @@ Action_Seek(
 
 		case OFFSET_END:
 
-			if(smba_getattr(fn->fn_File,&st,&error) < 0)
+			if ( smba_getattr ( fn->fn_File, &st, &error ) < 0 )
 			{
-				error = map_errno_to_ioerr(error);
+				error = map_errno_to_ioerr ( error );
 				goto out;
 			}
 
-			reference_position_quad.Low		= st.size_low;
-			reference_position_quad.High	= st.size_high;
+			reference_position_quad.Low	 = st.size_low;
+			reference_position_quad.High = st.size_high;
 
 			break;
 
 		default:
 
-			D(("seek mode %ld not known", mode));
+			D ( ( "seek mode %ld not known", mode ) );
 
 			error = ERROR_ACTION_NOT_KNOWN;
 			goto out;
 	}
 
-	#if DEBUG
+#if DEBUG
 	{
-		const TEXT * mode_name;
+		CONST_STR mode_name;
 
-		switch(mode)
+		switch ( mode )
 		{
 			case OFFSET_BEGINNING:
 
@@ -9070,34 +8878,35 @@ Action_Seek(
 				break;
 		}
 
-		D(("Seek(..., %ld, %s); current position = %s", position, mode_name, convert_quad_to_string(&reference_position_quad)));
+		D ( ( "Seek(..., %ld, %s); current position = %s", position, mode_name,
+			  convert_quad_to_string ( &reference_position_quad ) ) );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
-	if(position < 0)
+	if ( position < 0 )
 	{
 		QUAD position_quad;
 
-		position_quad.Low	= -position;
-		position_quad.High	= 0;
+		position_quad.Low  = -position;
+		position_quad.High = 0;
 
 		/* We cannot seek back beyond the beginning of the file. */
-		if(compare_64_to_64(&reference_position_quad,&position_quad) < 0)
+		if ( compare_64_to_64 ( &reference_position_quad, &position_quad ) < 0 )
 		{
-			SHOWMSG("cannot seek back beyond the beginning of the file.");
+			SHOWMSG ( "cannot seek back beyond the beginning of the file." );
 
 			error = ERROR_SEEK_ERROR;
 			goto out;
 		}
 
-		subtract_64_from_64_to_64(&reference_position_quad,&position_quad,&new_position_quad);
+		subtract_64_from_64_to_64 ( &reference_position_quad, &position_quad, &new_position_quad );
 	}
 	else
 	{
 		/* Careful, we need to check for overflow, too. */
-		if(add_64_plus_32_to_64(&reference_position_quad,position,&new_position_quad) > 0)
+		if ( add_64_plus_32_to_64 ( &reference_position_quad, position, &new_position_quad ) > 0 )
 		{
-			SHOWMSG("position is too large");
+			SHOWMSG ( "position is too large" );
 
 			error = ERROR_SEEK_ERROR;
 			goto out;
@@ -9108,61 +8917,57 @@ Action_Seek(
 
 	fn->fn_OffsetQuad = new_position_quad;
 
-	result = truncate_64_bit_position(&previous_position_quad);
+	result = truncate_64_bit_position ( &previous_position_quad );
 
-	D(("new position = %s; returning %ld", convert_quad_to_string(&new_position_quad), result));
+	D ( ( "new position = %s; returning %ld", convert_quad_to_string ( &new_position_quad ), result ) );
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_SetFileSize(
-	struct FileNode *	fn,
-	LONG				position,
-	LONG				mode,
-	LONG *				error_ptr)
+static S32
+Action_SetFileSize ( struct FileNode * fn, S32 position, S32 mode, S32 * error_ptr )
 {
-	QUAD previous_position_quad;
-	QUAD reference_position_quad;
-	QUAD new_position_quad;
-	LONG result = -1;
+	QUAD		previous_position_quad;
+	QUAD		reference_position_quad;
+	QUAD		new_position_quad;
+	S32			result = -1;
 	smba_stat_t st;
-	int error;
+	S32			error;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(ReadOnly || WriteProtected)
+	if ( ReadOnly || WriteProtected )
 	{
 		error = ERROR_DISK_WRITE_PROTECTED;
 		goto out;
 	}
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
 	previous_position_quad = fn->fn_OffsetQuad;
 
-	switch(mode)
+	switch ( mode )
 	{
 		case OFFSET_BEGINNING:
 
-			reference_position_quad.Low		= 0;
-			reference_position_quad.High	= 0;
+			reference_position_quad.Low	 = 0;
+			reference_position_quad.High = 0;
 
 			break;
 
@@ -9174,14 +8979,14 @@ Action_SetFileSize(
 
 		case OFFSET_END:
 
-			if(smba_getattr(fn->fn_File,&st,&error) < 0)
+			if ( smba_getattr ( fn->fn_File, &st, &error ) < 0 )
 			{
-				error = map_errno_to_ioerr(error);
+				error = map_errno_to_ioerr ( error );
 				goto out;
 			}
 
-			reference_position_quad.Low		= st.size_low;
-			reference_position_quad.High	= st.size_high;
+			reference_position_quad.Low	 = st.size_low;
+			reference_position_quad.High = st.size_high;
 
 			break;
 
@@ -9191,35 +8996,35 @@ Action_SetFileSize(
 			goto out;
 	}
 
-	if(position < 0)
+	if ( position < 0 )
 	{
 		QUAD position_quad;
 
-		position_quad.Low	= -position;
-		position_quad.High	= 0;
+		position_quad.Low  = -position;
+		position_quad.High = 0;
 
 		/* We cannot seek back beyond the beginning of the file. */
-		if(compare_64_to_64(&reference_position_quad,&position_quad) < 0)
+		if ( compare_64_to_64 ( &reference_position_quad, &position_quad ) < 0 )
 		{
 			error = ERROR_SEEK_ERROR;
 			goto out;
 		}
 
-		subtract_64_from_64_to_64(&reference_position_quad,&position_quad,&new_position_quad);
+		subtract_64_from_64_to_64 ( &reference_position_quad, &position_quad, &new_position_quad );
 	}
 	else
 	{
 		/* Careful, we need to check for overflow, too. */
-		if(add_64_plus_32_to_64(&reference_position_quad,position,&new_position_quad) > 0)
+		if ( add_64_plus_32_to_64 ( &reference_position_quad, position, &new_position_quad ) > 0 )
 		{
 			error = ERROR_SEEK_ERROR;
 			goto out;
 		}
 	}
 
-	if(smba_setattr(fn->fn_File,NULL,&new_position_quad,&error) < 0)
+	if ( smba_setattr ( fn->fn_File, NULL, &new_position_quad, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
@@ -9228,136 +9033,132 @@ Action_SetFileSize(
 	/* If the current seek position reaches beyond the new
 	 * size of the file, move it to the end of the file.
 	 */
-	if(compare_64_to_64(&fn->fn_OffsetQuad,&new_position_quad) > 0)
+	if ( compare_64_to_64 ( &fn->fn_OffsetQuad, &new_position_quad ) > 0 )
 		fn->fn_OffsetQuad = new_position_quad;
 
-	result = truncate_64_bit_position(&previous_position_quad);
+	result = truncate_64_bit_position ( &previous_position_quad );
 
- out:
+out:
 
 	/* This can never be a read protection error (EACCES). */
-	if(error == ERROR_READ_PROTECTED)
+	if ( error == ERROR_READ_PROTECTED )
 		error = ERROR_WRITE_PROTECTED;
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_SetDate(
-	const struct MsgPort *		user,
-	struct FileLock *			parent,
-	const void *				bcpl_name,
-	const struct DateStamp *	ds,
-	LONG *						error_ptr)
+static S32
+Action_SetDate ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, const struct DateStamp * ds,
+				 S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	STRPTR full_name = NULL;
-	smba_file_t * file = NULL;
-	STRPTR parent_name;
-	TEXT name[MAX_FILENAME_LEN+1];
-	smba_stat_t st;
-	LONG seconds;
-	int name_len;
-	int error;
+	S32			  result	= DOSFALSE;
+	STR			  full_name = NULL;
+	smba_file_t * file		= NULL;
+	STR			  parent_name;
+	char		  name[MAX_FILENAME_LEN + 1];
+	smba_stat_t	  st;
+	S32			  seconds;
+	S32			  name_len;
+	S32			  error;
 
-	ENTER();
+	ENTER ();
 
-	D(("name = '%b'",MKBADDR(bcpl_name)));
+	D ( ( "name = '%b'", MKBADDR ( bcpl_name ) ) );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(ReadOnly || WriteProtected)
+	if ( ReadOnly || WriteProtected )
 	{
 		error = ERROR_DISK_WRITE_PROTECTED;
 		goto out;
 	}
 
-	if(CANNOT get_parent_name(parent, user, &parent_name, &error))
+	if ( CANNOT get_parent_name ( parent, user, &parent_name, &error ) )
 		goto out;
 
-	name_len = convert_from_bcpl_to_c_string(name,sizeof(name),bcpl_name);
+	name_len = convert_from_bcpl_to_c_string ( name, sizeof ( name ), bcpl_name );
 
-	if(path_name_is_invalid(name, name_len))
+	if ( path_name_is_invalid ( name, name_len ) )
 	{
-		D(("'%s' is not a valid path name", name));
+		D ( ( "'%s' is not a valid path name", name ) );
 
 		error = ERROR_OBJECT_NOT_FOUND;
 		goto out;
 	}
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		error = translate_amiga_name_to_smb_name(name,name_len,sizeof(name));
-		if(error != OK)
+		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
+		if ( error != OK )
 			goto out;
 	}
 
-	error = build_full_path_name(parent_name,name,name_len,&full_name);
-	if(error != OK)
+	error = build_full_path_name ( parent_name, name, name_len, &full_name );
+	if ( error != OK )
 		goto out;
 
 	/* Trying to change the date of the root directory? */
-	if(strcmp(full_name, SMB_ROOT_DIR_NAME) == SAME)
+	if ( strcmp ( full_name, SMB_ROOT_DIR_NAME ) == SAME )
 	{
-		SHOWMSG("cannot change the date of the root directory");
+		SHOWMSG ( "cannot change the date of the root directory" );
 
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
 	}
 
-	D(("full_name = '%s'",escape_name(full_name)));
+	D ( ( "full_name = '%s'", escape_name ( full_name ) ) );
 
-	if(smba_open(ServerData,full_name,open_writable,open_dont_truncate,&file,&error) < 0)
+	if ( smba_open ( ServerData, full_name, open_writable, open_dont_truncate, &file, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	if(smba_getattr(file,&st,&error) < 0)
+	if ( smba_getattr ( file, &st, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	#if DEBUG
+#if DEBUG
 	{
 		struct DateTime dat;
-		TEXT date[2 * LEN_DATSTRING],time[2 * LEN_DATSTRING];
+		char			date[2 * LEN_DATSTRING], time[2 * LEN_DATSTRING];
 
-		memset(&dat,0,sizeof(dat));
+		memset ( &dat, 0, sizeof ( dat ) );
 
-		memset(date,0,sizeof(date));
-		memset(time,0,sizeof(time));
+		memset ( date, 0, sizeof ( date ) );
+		memset ( time, 0, sizeof ( time ) );
 
-		dat.dat_Stamp	= (*ds);
+		dat.dat_Stamp	= ( *ds );
 		dat.dat_Format	= FORMAT_DOS;
-		dat.dat_StrDate	= date;
-		dat.dat_StrTime	= time;
+		dat.dat_StrDate = date;
+		dat.dat_StrTime = time;
 
-		if(DateToStr(&dat))
+		if ( DateToStr ( &dat ) )
 		{
-			D(("days=%ld/minutes=%ld/ticks=%ld: %s %s", ds->ds_Days, ds->ds_Minute, ds->ds_Tick, date, time));
+			D ( ( "days=%ld/minutes=%ld/ticks=%ld: %s %s", ds->ds_Days, ds->ds_Minute, ds->ds_Tick, date, time ) );
 		}
 		else
 		{
-			D(("could not convert days=%ld/minutes=%ld/ticks=%ld", ds->ds_Days, ds->ds_Minute, ds->ds_Tick));
+			D ( ( "could not convert days=%ld/minutes=%ld/ticks=%ld", ds->ds_Days, ds->ds_Minute, ds->ds_Tick ) );
 		}
 
-		ASSERT( strlen(date) < LEN_DATSTRING );
-		ASSERT( strlen(time) < LEN_DATSTRING );
+		ASSERT ( strlen ( date ) < LEN_DATSTRING );
+		ASSERT ( strlen ( time ) < LEN_DATSTRING );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
-	seconds = (ds->ds_Days * 24 * 60 + ds->ds_Minute) * 60 + (ds->ds_Tick / TICKS_PER_SECOND);
+	seconds = ( ds->ds_Days * 24 * 60 + ds->ds_Minute ) * 60 + ( ds->ds_Tick / TICKS_PER_SECOND );
 
 	/* We change both the creation date/time and the last modification
 	 * date/time because the SMB server may not initialize all four
@@ -9368,118 +9169,115 @@ Action_SetDate(
 	 * Unless we initialize it here, the ACTION_EXAMINE/ACTION_EXNEXT/ACTION_EXAMINE_ALL
 	 * 'Date file last changed' may always end up using the creation time.
 	 */
-	st.ctime = seconds + UNIX_TIME_OFFSET + get_time_zone_delta();
+	st.ctime = seconds + UNIX_TIME_OFFSET + get_time_zone_delta ();
 	st.mtime = st.ctime;
 	st.atime = 0;
 
-	D(("ctime = mtime = %lu",st.ctime));
+	D ( ( "ctime = mtime = %lu", st.ctime ) );
 
-	if(smba_setattr(file,&st,NULL,&error) < 0)
+	if ( smba_setattr ( file, &st, NULL, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	if(file != NULL)
-		smba_close(ServerData,file);
+	if ( file != NULL )
+		smba_close ( ServerData, file );
 
-	free_memory(full_name);
+	free_memory ( full_name );
 
 	/* This can never be a read protection error (EACCES). */
-	if(error == ERROR_READ_PROTECTED)
+	if ( error == ERROR_READ_PROTECTED )
 		error = ERROR_WRITE_PROTECTED;
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_ExamineFH(
-	struct FileNode *		fn,
-	struct FileInfoBlock *	fib,
-	LONG *					error_ptr)
+static S32
+Action_ExamineFH ( struct FileNode * fn, struct FileInfoBlock * fib, S32 * error_ptr )
 {
-	QUAD size_quad;
-	QUAD num_blocks_quad;
-	LONG result = DOSFALSE;
+	QUAD		size_quad;
+	QUAD		num_blocks_quad;
+	S32			result = DOSFALSE;
 	smba_stat_t st;
-	int error;
-	LONG seconds;
-	TEXT translated_name[MAX_FILENAME_LEN+1];
-	const TEXT * name;
-	int name_len;
+	S32			error;
+	S32			seconds;
+	char		translated_name[MAX_FILENAME_LEN + 1];
+	CONST_STR	name;
+	S32			name_len;
 
-	ENTER();
+	ENTER ();
 
-	memset(fib,0,sizeof(*fib));
+	memset ( fib, 0, sizeof ( *fib ) );
 
 	fib->fib_DiskKey = -1;
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
-	if(smba_getattr(fn->fn_File,&st,&error) < 0)
+	if ( smba_getattr ( fn->fn_File, &st, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	name = get_base_name(fn->fn_FullName,strlen(fn->fn_FullName));
-	name_len = strlen(name);
+	name	 = get_base_name ( fn->fn_FullName, strlen ( fn->fn_FullName ) );
+	name_len = strlen ( name );
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		if(name_len >= (int)sizeof(translated_name))
+		if ( name_len >= (S32)sizeof ( translated_name ) )
 		{
-			D(("name is too long (%ld >= %ld)", name_len, sizeof(translated_name)));
+			D ( ( "name is too long (%ld >= %ld)", name_len, sizeof ( translated_name ) ) );
 
 			error = ERROR_BUFFER_OVERFLOW;
 			goto out;
 		}
 
 		/* Length includes the terminating NUL byte. */
-		memcpy(translated_name,name,name_len+1);
+		memcpy ( translated_name, name, name_len + 1 );
 
-		error = translate_smb_name_to_amiga_name(translated_name,name_len,sizeof(translated_name));
-		if(error != OK)
+		error = translate_smb_name_to_amiga_name ( translated_name, name_len, sizeof ( translated_name ) );
+		if ( error != OK )
 		{
-			SHOWMSG("name is not acceptable");
+			SHOWMSG ( "name is not acceptable" );
 			goto out;
 		}
 
-		name = translated_name;
-		name_len = strlen(name);
+		name	 = translated_name;
+		name_len = strlen ( name );
 	}
 
 	/* Check if this is a usable Amiga file or directory name. */
-	error = validate_amigados_file_name(name, name_len);
-	if(error != OK)
+	error = validate_amigados_file_name ( name, name_len );
+	if ( error != OK )
 	{
-		SHOWMSG("name contains unacceptable characters");
+		SHOWMSG ( "name contains unacceptable characters" );
 		goto out;
 	}
 
 	/* Will the name fit? */
-	if(name_len >= (int)sizeof(fib->fib_FileName))
+	if ( name_len >= (S32)sizeof ( fib->fib_FileName ) )
 	{
-		D(("name is too long (%ld >= %ld)", name_len, sizeof(fib->fib_FileName)));
+		D ( ( "name is too long (%ld >= %ld)", name_len, sizeof ( fib->fib_FileName ) ) );
 
 		error = ERROR_BUFFER_OVERFLOW;
 		goto out;
@@ -9488,265 +9286,258 @@ Action_ExamineFH(
 	/* Store the file/directory name in the form expected
 	 * by dos.library.
 	 */
-	convert_from_c_to_bcpl_string(fib->fib_FileName,sizeof(fib->fib_FileName),name,name_len);
+	convert_from_c_to_bcpl_string ( fib->fib_FileName, sizeof ( fib->fib_FileName ), name, name_len );
 
 	/* Convert the size of the file into blocks, with 512 bytes per block. */
-	size_quad.Low	= st.size_low;
-	size_quad.High	= st.size_high;
+	size_quad.Low  = st.size_low;
+	size_quad.High = st.size_high;
 
 	/* Round up when dividing by 512. */
-	add_64_plus_32_to_64(&size_quad,511,&num_blocks_quad);
-	divide_64_by_32(&num_blocks_quad,512,&num_blocks_quad);
+	add_64_plus_32_to_64 ( &size_quad, 511, &num_blocks_quad );
+	divide_64_by_32 ( &num_blocks_quad, 512, &num_blocks_quad );
 
-	fib->fib_DirEntryType	= ST_FILE;
-	fib->fib_EntryType		= ST_FILE;
-	fib->fib_NumBlocks		= num_blocks_quad.Low;
-	fib->fib_Size			= truncate_64_bit_position(&size_quad);
+	fib->fib_DirEntryType = ST_FILE;
+	fib->fib_EntryType	  = ST_FILE;
+	fib->fib_NumBlocks	  = num_blocks_quad.Low;
+	fib->fib_Size		  = truncate_64_bit_position ( &size_quad );
 
-	D(("is read only = %s",st.is_read_only ? "yes" : "no"));
+	D ( ( "is read only = %s", st.is_read_only ? "yes" : "no" ) );
 
-	if(st.is_read_only)
+	if ( st.is_read_only )
 		fib->fib_Protection |= FIBF_DELETE;
 
 	/* Careful: the 'archive' attribute has exactly the opposite
 	 *          meaning in the Amiga and the SMB worlds.
 	 */
-	D(("was changed since last_archive = %s",st.was_changed_since_last_archive ? "yes" : "no"));
+	D ( ( "was changed since last_archive = %s", st.was_changed_since_last_archive ? "yes" : "no" ) );
 
-	if(NOT st.was_changed_since_last_archive)
+	if ( NOT st.was_changed_since_last_archive )
 		fib->fib_Protection |= FIBF_ARCHIVE;
 
 	/* If modification time is 0 use creation time instead (cyfm 2009-03-18). */
-	seconds = (st.mtime == 0 ? st.ctime : st.mtime);
+	seconds = ( st.mtime == 0 ? st.ctime : st.mtime );
 
-	seconds -= UNIX_TIME_OFFSET + get_time_zone_delta();
-	if(seconds < 0)
+	seconds -= UNIX_TIME_OFFSET + get_time_zone_delta ();
+	if ( seconds < 0 )
 		seconds = 0;
 
-	fib->fib_Date.ds_Days	= (seconds / (24 * 60 * 60));
-	fib->fib_Date.ds_Minute	= (seconds % (24 * 60 * 60)) / 60;
-	fib->fib_Date.ds_Tick	= (seconds % 60) * TICKS_PER_SECOND;
+	fib->fib_Date.ds_Days	= ( seconds / ( 24 * 60 * 60 ) );
+	fib->fib_Date.ds_Minute = ( seconds % ( 24 * 60 * 60 ) ) / 60;
+	fib->fib_Date.ds_Tick	= ( seconds % 60 ) * TICKS_PER_SECOND;
 
-	#if DEBUG
+#if DEBUG
 	{
 		struct DateTime dat;
-		TEXT date[2 * LEN_DATSTRING],time[2 * LEN_DATSTRING];
+		char			date[2 * LEN_DATSTRING], time[2 * LEN_DATSTRING];
 
-		memset(&dat,0,sizeof(dat));
+		memset ( &dat, 0, sizeof ( dat ) );
 
-		memset(date,0,sizeof(date));
-		memset(time,0,sizeof(time));
+		memset ( date, 0, sizeof ( date ) );
+		memset ( time, 0, sizeof ( time ) );
 
 		dat.dat_Stamp	= fib->fib_Date;
 		dat.dat_Format	= FORMAT_DOS;
-		dat.dat_StrDate	= date;
-		dat.dat_StrTime	= time;
+		dat.dat_StrDate = date;
+		dat.dat_StrTime = time;
 
-		if(DateToStr(&dat))
+		if ( DateToStr ( &dat ) )
 		{
-			D(("days=%ld/minutes=%ld/ticks=%ld: %s %s", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute, fib->fib_Date.ds_Tick, date, time));
+			D ( ( "days=%ld/minutes=%ld/ticks=%ld: %s %s", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute, fib->fib_Date.ds_Tick,
+				  date, time ) );
 		}
 		else
 		{
-			D(("could not convert days=%ld/minutes=%ld/ticks=%ld", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute, fib->fib_Date.ds_Tick));
+			D ( ( "could not convert days=%ld/minutes=%ld/ticks=%ld", fib->fib_Date.ds_Days, fib->fib_Date.ds_Minute,
+				  fib->fib_Date.ds_Tick ) );
 		}
 
-		ASSERT( strlen(date) < LEN_DATSTRING );
-		ASSERT( strlen(time) < LEN_DATSTRING );
+		ASSERT ( strlen ( date ) < LEN_DATSTRING );
+		ASSERT ( strlen ( time ) < LEN_DATSTRING );
 	}
-	#endif /* DEBUG */
+#endif /* DEBUG */
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
 static BPTR
-Action_ParentFH(
-	struct MsgPort *	user,
-	struct FileNode *	fn,
-	LONG *				error_ptr)
+Action_ParentFH ( struct MsgPort * user, struct FileNode * fn, S32 * error_ptr )
 {
-	BPTR result = ZERO;
-	struct LockNode * ln = NULL;
-	int error;
-	STRPTR parent_dir_name = NULL;
+	BPTR			  result = ZERO;
+	struct LockNode * ln	 = NULL;
+	S32				  error;
+	STR				  parent_dir_name = NULL;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
-	error = get_parent_dir_name(fn->fn_FullName,strlen(fn->fn_FullName),&parent_dir_name);
-	if(error != OK)
+	error = get_parent_dir_name ( fn->fn_FullName, strlen ( fn->fn_FullName ), &parent_dir_name );
+	if ( error != OK )
 		goto out;
 
-	ln = allocate_lock_node(SHARED_LOCK,parent_dir_name,user);
-	if(ln == NULL)
+	ln = allocate_lock_node ( SHARED_LOCK, parent_dir_name, user );
+	if ( ln == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	D(("parent_dir_name = '%s'",escape_name(parent_dir_name)));
+	D ( ( "parent_dir_name = '%s'", escape_name ( parent_dir_name ) ) );
 
-	if(smba_open(ServerData,parent_dir_name,open_read_only,open_dont_truncate,&ln->ln_File,&error) < 0)
+	if ( smba_open ( ServerData, parent_dir_name, open_read_only, open_dont_truncate, &ln->ln_File, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	add_lock_node(ln);
+	add_lock_node ( ln );
 
-	result = MKBADDR(&ln->ln_FileLock);
-	SHOWPOINTER(&ln->ln_FileLock);
+	result = MKBADDR ( &ln->ln_FileLock );
+	SHOWPOINTER ( &ln->ln_FileLock );
 
 	parent_dir_name = NULL;
-	ln = NULL;
-	error = OK;
+	ln				= NULL;
+	error			= OK;
 
- out:
+out:
 
-	free_memory(ln);
-	free_memory(parent_dir_name);
+	free_memory ( ln );
+	free_memory ( parent_dir_name );
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
 static BPTR
-Action_CopyDirFH(
-	const struct MsgPort *	user,
-	struct FileNode *		fn,
-	LONG *					error_ptr)
+Action_CopyDirFH ( const struct MsgPort * user, struct FileNode * fn, S32 * error_ptr )
 {
-	BPTR result = ZERO;
-	struct LockNode * ln = NULL;
-	STRPTR full_name = NULL;
-	int error;
+	BPTR			  result	= ZERO;
+	struct LockNode * ln		= NULL;
+	STR				  full_name = NULL;
+	S32				  error;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
-	if(fn->fn_Mode != SHARED_LOCK)
+	if ( fn->fn_Mode != SHARED_LOCK )
 	{
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
 	}
 
-	full_name = allocate_and_copy_string(fn->fn_FullName, strlen(fn->fn_FullName));
-	if(full_name == NULL)
+	full_name = allocate_and_copy_string ( fn->fn_FullName, strlen ( fn->fn_FullName ) );
+	if ( full_name == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	ln = allocate_lock_node(SHARED_LOCK,full_name,user);
-	if(ln == NULL)
+	ln = allocate_lock_node ( SHARED_LOCK, full_name, user );
+	if ( ln == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
-	D(("full_name = '%s'",escape_name(full_name)));
+	D ( ( "full_name = '%s'", escape_name ( full_name ) ) );
 
-	if(smba_open(ServerData,full_name,open_read_only,open_dont_truncate,&ln->ln_File,&error) < 0)
+	if ( smba_open ( ServerData, full_name, open_read_only, open_dont_truncate, &ln->ln_File, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
-	add_lock_node(ln);
+	add_lock_node ( ln );
 
-	result = MKBADDR(&ln->ln_FileLock);
-	SHOWPOINTER(&ln->ln_FileLock);
+	result = MKBADDR ( &ln->ln_FileLock );
+	SHOWPOINTER ( &ln->ln_FileLock );
 
 	full_name = NULL;
-	ln = NULL;
-	error = OK;
+	ln		  = NULL;
+	error	  = OK;
 
- out:
+out:
 
-	free_memory(ln);
-	free_memory(full_name);
+	free_memory ( ln );
+	free_memory ( full_name );
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_FHFromLock(
-	struct FileHandle *	fh,
-	struct FileLock *	fl,
-	LONG *				error_ptr)
+static S32
+Action_FHFromLock ( struct FileHandle * fh, struct FileLock * fl, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
+	S32				  result = DOSFALSE;
 	struct FileNode * fn;
 	struct LockNode * ln;
-	int error = OK;
+	S32				  error = OK;
 
-	ENTER();
+	ENTER ();
 
-	SHOWPOINTER(fl);
+	SHOWPOINTER ( fl );
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(lock_is_invalid(fl,&error))
+	if ( lock_is_invalid ( fl, &error ) )
 		goto out;
 
 	ln = (struct LockNode *)fl->fl_Key;
 
-	D(("lock on '%s'", escape_name(ln->ln_FullName)));
+	D ( ( "lock on '%s'", escape_name ( ln->ln_FullName ) ) );
 
 	/* Is this a directory and not a file? */
-	if((ln->ln_File->dirent.attr & SMB_FILE_ATTRIBUTE_DIRECTORY) != 0)
+	if ( ( ln->ln_File->dirent.attr & SMB_FILE_ATTRIBUTE_DIRECTORY ) != 0 )
 	{
-		SHOWMSG("this is not a lock for a file");
+		SHOWMSG ( "this is not a lock for a file" );
 
 		error = ERROR_OBJECT_WRONG_TYPE;
 		goto out;
 	}
 
-	fn = allocate_file_node(fl->fl_Access,ln->ln_FullName,fh,ln->ln_File);
-	if(fn == NULL)
+	fn = allocate_file_node ( fl->fl_Access, ln->ln_FullName, fh, ln->ln_File );
+	if ( fn == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
@@ -9755,68 +9546,66 @@ Action_FHFromLock(
 	/* The file handle absorbs the lock, which in this case includes
 	 * the full path name and the SMB file.
 	 */
-	remove_lock_node(ln);
+	remove_lock_node ( ln );
 
 	ln->ln_FullName = NULL;
-	free_memory(ln);
+	free_memory ( ln );
 
-	fh->fh_Arg1 = (LONG)fn;
+	fh->fh_Arg1 = (S32)fn;
 
-	add_file_node(fn);
+	add_file_node ( fn );
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_RenameDisk(
-	const void *	bcpl_name,
-	LONG *			error_ptr)
+static S32
+Action_RenameDisk ( CONST_PTR bcpl_name, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	int error;
-	STRPTR old_name;
-	STRPTR new_name;
-	const TEXT * name;
-	int len;
+	S32		  result = DOSFALSE;
+	S32		  error;
+	STR		  old_name;
+	STR		  new_name;
+	CONST_STR name;
+	S32		  len;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(ReadOnly || WriteProtected)
+	if ( ReadOnly || WriteProtected )
 	{
 		error = ERROR_DISK_WRITE_PROTECTED;
 		goto out;
 	}
 
-	if(NOT VolumeNodeAdded)
+	if ( NOT VolumeNodeAdded )
 	{
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
 	}
 
-	D(("name = '%b'",MKBADDR(bcpl_name)));
+	D ( ( "name = '%b'", MKBADDR ( bcpl_name ) ) );
 
 	name = bcpl_name;
 
 	len = name[0];
 
 	/* Is this a proper name for a volume? */
-	if(NOT is_valid_device_name(name, len))
+	if ( NOT is_valid_device_name ( name, len ) )
 	{
 		error = ERROR_INVALID_COMPONENT_NAME;
 		goto out;
@@ -9824,60 +9613,58 @@ Action_RenameDisk(
 
 	/* Now for the really interesting part; the new name
 	 * is to be a NUL-terminated BCPL string, and as such
-	 * must be allocated via AllocVec().
+	 * must be releasable by FreeVec().
 	 */
-	new_name = AllocVec(1 + len + 1,MEMF_ANY|MEMF_PUBLIC);
-	if(new_name == NULL)
+	new_name = AllocVecTags ( 1 + len + 1, AVT_Type, MEMF_SHARED, TAG_END );
+	if ( new_name == NULL )
 	{
 		error = ERROR_NO_FREE_STORE;
 		goto out;
 	}
 
 	new_name[0] = len;
-	memcpy(&new_name[1],&name[1],len);
-	new_name[len+1] = '\0';
+	memcpy ( &new_name[1], &name[1], len );
+	new_name[len + 1] = '\0';
 
-	Forbid();
+	Forbid ();
 
-	old_name = BADDR(VolumeNode->dol_Name);
-	VolumeNode->dol_Name = MKBADDR(new_name);
+	old_name			 = BADDR ( VolumeNode->dol_Name );
+	VolumeNode->dol_Name = MKBADDR ( new_name );
 
-	Permit();
+	Permit ();
 
-	FreeVec(old_name);
+	FreeVec ( old_name );
 
-	if(VolumeNodeAdded)
-		send_disk_change_notification(IECLASS_DISKINSERTED);
+	if ( VolumeNodeAdded )
+		send_disk_change_notification ( IECLASS_DISKINSERTED );
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_CurrentVolume(
-	struct FileNode *	fn,
-	LONG *				error_ptr)
+static S32
+Action_CurrentVolume ( struct FileNode * fn, S32 * error_ptr )
 {
-	LONG result = ZERO;
-	int error;
+	S32 result = ZERO;
+	S32 error;
 
-	ENTER();
+	ENTER ();
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
-	if(NOT VolumeNodeAdded)
+	if ( NOT VolumeNodeAdded )
 	{
 		error = ERROR_ACTION_NOT_KNOWN;
 		goto out;
@@ -9887,38 +9674,33 @@ Action_CurrentVolume(
 	 * requester. Not that it should be needed, but you never know...
 	 */
 
-	result	= MKBADDR(VolumeNode);
-	error	= 0; /* This is actually the unit number. */
+	result = MKBADDR ( VolumeNode );
+	error  = 0; /* This is actually the unit number. */
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_ChangeMode(
-	const struct MsgPort *	user,
-	LONG					type,
-	APTR					object,
-	LONG					new_mode,
-	LONG *					error_ptr)
+static S32
+Action_ChangeMode ( const struct MsgPort * user, S32 type, PTR object, S32 new_mode, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	struct FileLock * fl = NULL;
-	struct FileNode * fn = NULL;
-	struct LockNode * ln = NULL;
-	const TEXT * name;
-	LONG old_mode;
-	int error = OK;
+	S32				  result = DOSFALSE;
+	struct FileLock * fl	 = NULL;
+	struct FileNode * fn	 = NULL;
+	struct LockNode * ln	 = NULL;
+	CONST_STR		  name;
+	S32				  old_mode;
+	S32				  error = OK;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
@@ -9941,20 +9723,19 @@ Action_ChangeMode(
 	 *
 	 * For locks, we only accept SHARED_LOCK and EXCLUSIVE_LOCK.
 	 */
-	if(type == CHANGE_FH)
+	if ( type == CHANGE_FH )
 	{
 		/* We convert what we know and let the unexpected through
 		 * to produce an error.
 		 */
-		if(new_mode == MODE_OLDFILE || new_mode == MODE_READWRITE)
+		if ( new_mode == MODE_OLDFILE || new_mode == MODE_READWRITE )
 			new_mode = SHARED_LOCK;
-		else if (new_mode == MODE_NEWFILE)
+		else if ( new_mode == MODE_NEWFILE )
 			new_mode = EXCLUSIVE_LOCK;
 	}
 
 	/* Sanity check; verify parameters */
-	if((type != CHANGE_LOCK && type != CHANGE_FH) ||
-	   (new_mode != EXCLUSIVE_LOCK && new_mode != SHARED_LOCK))
+	if ( ( type != CHANGE_LOCK && type != CHANGE_FH ) || ( new_mode != EXCLUSIVE_LOCK && new_mode != SHARED_LOCK ) )
 	{
 		error = ERROR_ACTION_NOT_KNOWN;
 		goto out;
@@ -9963,18 +9744,18 @@ Action_ChangeMode(
 	/* Now obtain the data structures, name and mode
 	 * associated with the object in question.
 	 */
-	if(type == CHANGE_LOCK)
+	if ( type == CHANGE_LOCK )
 	{
-		if(lock_is_invalid(fl,&error))
+		if ( lock_is_invalid ( fl, &error ) )
 			goto out;
 
 		fl = object;
 
 		ln = (struct LockNode *)fl->fl_Key;
 
-		D(("lock on '%s'", escape_name(ln->ln_FullName)));
+		D ( ( "lock on '%s'", escape_name ( ln->ln_FullName ) ) );
 
-		name = ln->ln_FullName;
+		name	 = ln->ln_FullName;
 		old_mode = fl->fl_Access;
 
 		ln->ln_LastUser = user;
@@ -9985,25 +9766,25 @@ Action_ChangeMode(
 
 		fn = (struct FileNode *)fh->fh_Arg1;
 
-		if(file_is_invalid(fn,&error))
+		if ( file_is_invalid ( fn, &error ) )
 			goto out;
 
-		D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+		D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
-		name = fn->fn_FullName;
+		name	 = fn->fn_FullName;
 		old_mode = fn->fn_Mode;
 	}
 
 	/* Do we need to change anything at all? */
-	if(new_mode != old_mode)
+	if ( new_mode != old_mode )
 	{
 		/* Change from shared to exclusive access? */
-		if(new_mode != SHARED_LOCK)
+		if ( new_mode != SHARED_LOCK )
 		{
 			/* Is there another shared access lock
 			 * which refers to the same object?
 			 */
-			if(find_lock_node_by_name(name,ln) != NULL)
+			if ( find_lock_node_by_name ( name, ln ) != NULL )
 			{
 				error = ERROR_OBJECT_IN_USE;
 				goto out;
@@ -10012,7 +9793,7 @@ Action_ChangeMode(
 			/* Is there another shared access file
 			 * which refers to the same object?
 			 */
-			if(find_file_node_by_name(name,fn) != NULL)
+			if ( find_file_node_by_name ( name, fn ) != NULL )
 			{
 				error = ERROR_OBJECT_IN_USE;
 				goto out;
@@ -10023,48 +9804,45 @@ Action_ChangeMode(
 		 * to this object or the object in question
 		 * is configured for exclusive access.
 		 */
-		if(type == CHANGE_LOCK)
+		if ( type == CHANGE_LOCK )
 			fl->fl_Access = new_mode;
 		else
 			fn->fn_Mode = new_mode;
 	}
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_WriteProtect(
-	LONG	flag,
-	ULONG	key,
-	LONG *	error_ptr)
+static S32
+Action_WriteProtect ( S32 flag, U32 key, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
+	S32	 result	 = DOSFALSE;
 	BOOL changed = FALSE;
-	int error;
+	S32	 error;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(flag == DOSFALSE)
+	if ( flag == DOSFALSE )
 	{
-		if(WriteProtected)
+		if ( WriteProtected )
 		{
-			if(key != WriteProtectKey)
+			if ( key != WriteProtectKey )
 			{
 				error = ERROR_INVALID_LOCK;
 				goto out;
@@ -10077,340 +9855,324 @@ Action_WriteProtect(
 	}
 	else
 	{
-		if(WriteProtected)
+		if ( WriteProtected )
 		{
 			error = ERROR_INVALID_LOCK;
 			goto out;
 		}
 
-		WriteProtected = TRUE;
+		WriteProtected	= TRUE;
 		WriteProtectKey = key;
 
 		changed = TRUE;
 	}
 
-	if(changed && NOT ReadOnly && VolumeNodeAdded)
+	if ( changed && NOT ReadOnly && VolumeNodeAdded )
 	{
-		send_disk_change_notification(IECLASS_DISKREMOVED);
-		send_disk_change_notification(IECLASS_DISKINSERTED);
+		send_disk_change_notification ( IECLASS_DISKREMOVED );
+		send_disk_change_notification ( IECLASS_DISKINSERTED );
 	}
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_MoreCache(
-	LONG	buffer_delta,
-	LONG *	error_ptr)
+static S32
+Action_MoreCache ( S32 buffer_delta, S32 * error_ptr )
 {
-	LONG result;
-	int old_size;
+	S32 result;
+	S32 old_size;
 
-	ENTER();
+	ENTER ();
 
-	old_size = smba_get_dircache_size(ServerData);
+	old_size = smba_get_dircache_size ( ServerData );
 
-	result = smba_change_dircache_size(ServerData,old_size + buffer_delta);
-	if(result == old_size && buffer_delta != 0)
+	result = smba_change_dircache_size ( ServerData, old_size + buffer_delta );
+	if ( result == old_size && buffer_delta != 0 )
 	{
-		result = DOSFALSE;
-		(*error_ptr) = ERROR_NO_FREE_STORE;
+		result		   = DOSFALSE;
+		( *error_ptr ) = ERROR_NO_FREE_STORE;
 	}
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_SetComment(
-	const struct MsgPort *	user,
-	struct FileLock *		parent,
-	const void *			bcpl_name,
-	const void *			bcpl_comment,
-	LONG *					error_ptr)
+static S32
+Action_SetComment ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, CONST_PTR bcpl_comment,
+					S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	STRPTR full_name = NULL;
-	smba_file_t * file = NULL;
-	STRPTR parent_name;
-	TEXT name[MAX_FILENAME_LEN+1];
-	int name_len;
-	int error;
+	S32			  result	= DOSFALSE;
+	STR			  full_name = NULL;
+	smba_file_t * file		= NULL;
+	STR			  parent_name;
+	char		  name[MAX_FILENAME_LEN + 1];
+	S32			  name_len;
+	S32			  error;
 
-	ENTER();
+	(void)bcpl_comment;
 
-	D(("name = '%b', comment = '%b'",MKBADDR(bcpl_name),MKBADDR(bcpl_comment)));
+	ENTER ();
 
-	if(file_system_disabled)
+	D ( ( "name = '%b', comment = '%b'", MKBADDR ( bcpl_name ), MKBADDR ( bcpl_comment ) ) );
+
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(ReadOnly || WriteProtected)
+	if ( ReadOnly || WriteProtected )
 	{
 		error = ERROR_DISK_WRITE_PROTECTED;
 		goto out;
 	}
 
-	if(CANNOT get_parent_name(parent, user, &parent_name, &error))
+	if ( CANNOT get_parent_name ( parent, user, &parent_name, &error ) )
 		goto out;
 
-	name_len = convert_from_bcpl_to_c_string(name,sizeof(name),bcpl_name);
+	name_len = convert_from_bcpl_to_c_string ( name, sizeof ( name ), bcpl_name );
 
-	if(path_name_is_invalid(name, name_len))
+	if ( path_name_is_invalid ( name, name_len ) )
 	{
-		D(("'%s' is not a valid path name", name));
+		D ( ( "'%s' is not a valid path name", name ) );
 
 		error = ERROR_OBJECT_NOT_FOUND;
 		goto out;
 	}
 
-	if(NOT ServerData->server.unicode_enabled)
+	if ( NOT ServerData->server.unicode_enabled )
 	{
-		error = translate_amiga_name_to_smb_name(name,name_len,sizeof(name));
-		if(error != OK)
+		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
+		if ( error != OK )
 			goto out;
 	}
 
-	error = build_full_path_name(parent_name,name,name_len,&full_name);
-	if(error != OK)
+	error = build_full_path_name ( parent_name, name, name_len, &full_name );
+	if ( error != OK )
 		goto out;
 
 	/* Trying to change the comment of the root directory? */
-	if(strcmp(full_name, SMB_ROOT_DIR_NAME) == SAME)
+	if ( strcmp ( full_name, SMB_ROOT_DIR_NAME ) == SAME )
 	{
-		SHOWMSG("cannot change the comment of the root directory");
+		SHOWMSG ( "cannot change the comment of the root directory" );
 
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
 	}
 
-	D(("full_name = '%s'",escape_name(full_name)));
+	D ( ( "full_name = '%s'", escape_name ( full_name ) ) );
 
-	if(smba_open(ServerData,full_name,open_writable,open_dont_truncate,&file,&error) < 0)
+	if ( smba_open ( ServerData, full_name, open_writable, open_dont_truncate, &file, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
 	/* All this work, and we're only doing something very silly... */
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	if(file != NULL)
-		smba_close(ServerData,file);
+	if ( file != NULL )
+		smba_close ( ServerData, file );
 
-	free_memory(full_name);
+	free_memory ( full_name );
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_LockRecord(
-	struct FileNode *	fn,
-	LONG				offset,
-	LONG				length,
-	LONG				mode,
-	ULONG				timeout,
-	LONG *				error_ptr)
+static S32
+Action_LockRecord ( struct FileNode * fn, S32 offset, S32 length, S32 mode, U32 timeout, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	int error;
-	LONG umode;
+	S32 result = DOSFALSE;
+	S32 error;
+	S32 umode;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
 	/* Sanity checks... */
-	if(mode < REC_EXCLUSIVE || mode > REC_SHARED_IMMED)
+	if ( mode < REC_EXCLUSIVE || mode > REC_SHARED_IMMED )
 	{
 		error = ERROR_ACTION_NOT_KNOWN;
 		goto out;
 	}
 
 	/* Invalid offset, size or integer overflow? */
-	if(offset < 0 || length <= 0 || offset + length < offset)
+	if ( offset < 0 || length <= 0 || offset + length < offset )
 	{
 		error = ERROR_LOCK_COLLISION;
 		goto out;
 	}
 
-	if((mode == REC_SHARED) || (mode == REC_SHARED_IMMED))
+	if ( ( mode == REC_SHARED ) || ( mode == REC_SHARED_IMMED ) )
 		umode = 1;
 	else
 		umode = 0;
 
-	if((mode == REC_SHARED_IMMED) || (mode == REC_EXCLUSIVE_IMMED))
+	if ( ( mode == REC_SHARED_IMMED ) || ( mode == REC_EXCLUSIVE_IMMED ) )
 		timeout = 0;
 
 	/* If a timeout was given, it must be converted from ticks
 	 * per second into milliseconds.
 	 */
-	if(timeout > 0)
+	if ( timeout > 0 )
 	{
 		/* Is the timeout too large to be converted into
 		 * milliseconds?
 		 */
-		if(timeout > 0xFFFFFFFFUL / TICKS_PER_SECOND)
-			timeout = ~0UL;	/* wait forever */
+		if ( timeout > 0xFFFFFFFFUL / TICKS_PER_SECOND )
+			timeout = ~0UL; /* wait forever */
 		else
 			timeout *= 1000 / TICKS_PER_SECOND;
 	}
 
-	if(smba_lockrec (fn->fn_File, offset, length, umode, 0, (long)timeout, &error) < 0)
+	if ( smba_lockrec ( fn->fn_File, offset, length, umode, 0, (S32)timeout, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-static LONG
-Action_FreeRecord(
-	struct FileNode *	fn,
-	LONG				offset,
-	LONG				length,
-	LONG *				error_ptr)
+static S32
+Action_FreeRecord ( struct FileNode * fn, S32 offset, S32 length, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	int error;
+	S32 result = DOSFALSE;
+	S32 error;
 
-	ENTER();
+	ENTER ();
 
-	if(file_system_disabled)
+	if ( file_system_disabled )
 	{
 		error = ERROR_NO_DISK;
 		goto out;
 	}
 
-	if(file_is_invalid(fn,&error))
+	if ( file_is_invalid ( fn, &error ) )
 		goto out;
 
-	D(("file opened on '%s'", escape_name(fn->fn_FullName)));
+	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
 	/* Sanity checks... */
-	if(offset < 0 || length <= 0 || offset + length < offset)
+	if ( offset < 0 || length <= 0 || offset + length < offset )
 	{
 		error = ERROR_RECORD_NOT_LOCKED;
 		goto out;
 	}
 
-	if(smba_lockrec (fn->fn_File, offset, length, 2, -1, 0, &error) < 0)
+	if ( smba_lockrec ( fn->fn_File, offset, length, 2, -1, 0, &error ) < 0 )
 	{
-		error = map_errno_to_ioerr(error);
+		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
 	result = DOSTRUE;
-	error = OK;
+	error  = OK;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 /****************************************************************************/
 
-#if defined(ACTION_FILESYSTEM_ATTR)
+#if defined( ACTION_FILESYSTEM_ATTR )
 
-static LONG
-Action_FilesystemAttr(
-	struct TagItem *	args,
-	LONG *				error_ptr)
+static S32
+Action_FilesystemAttr ( struct TagItem * args, S32 * error_ptr )
 {
-	LONG result = DOSFALSE;
-	struct TagItem * tags = args;
+	S32				 result = DOSFALSE;
+	struct TagItem * tags	= args;
 	struct TagItem * ti;
-	ULONG * data;
-	ULONG length;
-	LONG error = OK;
+	U32 *			 data;
+	U32				 length;
+	S32				 error = OK;
 
-	ENTER();
+	ENTER ();
 
-	while((ti = NextTagItem(&tags)) != NULL)
+	while ( ( ti = NextTagItem ( &tags ) ) != NULL )
 	{
-		data = (ULONG *)ti->ti_Data;
+		data = (U32 *)ti->ti_Data;
 
-		switch(ti->ti_Tag)
+		switch ( ti->ti_Tag )
 		{
 			case FSA_MaxFileNameLengthR:
 
-				(*data) = MaxNameLen > 0 ? MaxNameLen : sizeof(((struct FileInfoBlock *)0)->fib_FileName)-1;
+				( *data ) = MaxNameLen > 0 ? (U32)MaxNameLen : sizeof ( ( (struct FileInfoBlock *)0 )->fib_FileName ) - 1;
 
-				D(("FSA_MaxFileNameLengthR = %ld", (*data)));
+				D ( ( "FSA_MaxFileNameLengthR = %ld", ( *data ) ) );
 
 				break;
 
 			case FSA_DOSTypeR:
 
-				(*data) = VolumeNode->dol_misc.dol_volume.dol_DiskType;
+				( *data ) = VolumeNode->dol_misc.dol_volume.dol_DiskType;
 
-				D(("FSA_DOSTypeR = 0x%08lx", (*data)));
+				D ( ( "FSA_DOSTypeR = 0x%08lx", ( *data ) ) );
 
 				break;
 
 			case FSA_VersionNumberR:
 
-				(*data) = (((ULONG)VERSION) << 16) | REVISION;
+				( *data ) = ( ( (U32)VERSION ) << 16 ) | REVISION;
 
-				D(("FSA_VersionNumberR = 0x%08lx", (*data)));
+				D ( ( "FSA_VersionNumberR = 0x%08lx", ( *data ) ) );
 
 				break;
 
 			case FSA_VersionStringR:
 
-				length = GetTagData(FSA_VersionStringR_Len,0,args);
+				length = GetTagData ( FSA_VersionStringR_Len, 0, args );
 
-				D(("FSA_VersionStringR_Len = %ld", length));
+				D ( ( "FSA_VersionStringR_Len = %ld", length ) );
 
-				if(length > 0)
+				if ( length > 0 )
 				{
-					strlcpy((char *)data,VERS " (" DATE ")",length);
-					D(("FSA_VersionStringR = \"%s\"", (char *)data));
+					strlcpy ( (STR)data, VERS " (" DATE ")", length );
+					D ( ( "FSA_VersionStringR = \"%s\"", (STR)data ) );
 				}
 
 				break;
@@ -10421,9 +10183,9 @@ Action_FilesystemAttr(
 
 			case FSA_HasRecycledEntriesR:
 
-				(*data) = FALSE;
+				( *data ) = FALSE;
 
-				D(("FSA_HasRecycledEntriesR = %s", (*data) ? "TRUE" : "FALSE"));
+				D ( ( "FSA_HasRecycledEntriesR = %s", ( *data ) ? "TRUE" : "FALSE" ) );
 
 				break;
 
@@ -10436,12 +10198,12 @@ Action_FilesystemAttr(
 
 	result = DOSTRUE;
 
- out:
+out:
 
-	(*error_ptr) = error;
+	( *error_ptr ) = error;
 
-	RETURN(result);
-	return(result);
+	RETURN ( result );
+	return ( result );
 }
 
 #endif /* ACTION_FILESYSTEM_ATTR */
@@ -10449,59 +10211,56 @@ Action_FilesystemAttr(
 /****************************************************************************/
 
 static void
-file_system_handler(
-	BOOL			raise_priority,
-	const TEXT *	volume_name,
-	const TEXT *	service_name)
+file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR service_name )
 {
-	struct Process * this_process = (struct Process *)FindTask(NULL);
-	BOOL check_for_netbios_keepalive = FALSE;
-	BOOL sign_off = FALSE;
-	int old_priority = 0;
-	fd_set read_fds;
-	int server_fd;
-	ULONG signal_mask;
-	ULONG signals;
-	BOOL done;
+	struct Process * this_process				 = (struct Process *)FindTask ( NULL );
+	BOOL			 check_for_netbios_keepalive = FALSE;
+	BOOL			 sign_off					 = FALSE;
+	S32				 old_priority				 = 0;
+	fd_set			 read_fds;
+	S32				 server_fd;
+	ULONG			 signal_mask;
+	ULONG			 signals;
+	BOOL			 done;
 
-	ENTER();
+	ENTER ();
 
-	display_error_message_list();
+	display_error_message_list ();
 
-	if(NOT Quiet && WBStartup == NULL)
+	if ( NOT Quiet && WBStartup == NULL )
 	{
 		struct CommandLineInterface * cli;
 
-		cli = Cli();
+		cli = Cli ();
 
-		if(NOT cli->cli_Background)
+		if ( NOT cli->cli_Background )
 		{
-			LONG max_cli;
-			LONG which;
-			LONG i;
+			S32 max_cli;
+			S32 which;
+			S32 i;
 
 			/* Figure out which CLI process number
 			 * this command is associated with.
 			 */
-			Forbid();
+			Forbid ();
 
-			which = max_cli = MaxCli();
+			which = max_cli = MaxCli ();
 
-			for(i = 1 ; i <= max_cli ; i++)
+			for ( i = 1; i <= max_cli; i++ )
 			{
-				if(FindCliProc(i) == this_process)
+				if ( FindCliProc ( i ) == this_process )
 				{
 					which = i;
 					break;
 				}
 			}
 
-			Permit();
+			Permit ();
 
-			LocalFPrintf(ZERO, "Mounted '%s' as '%b:'; \"Break %ld\" or [Ctrl+C] to stop and unmount... ",
-				service_name,(volume_name != NULL && VolumeNodeAdded) ? VolumeNode->dol_Name : DeviceNode->dol_Name,which);
+			LocalFPrintf ( ZERO, "Mounted '%s' as '%b:'; \"Break %ld\" or [Ctrl+C] to stop and unmount... ", service_name,
+						   ( volume_name != NULL && VolumeNodeAdded ) ? VolumeNode->dol_Name : DeviceNode->dol_Name, which );
 
-			Flush(Output());
+			Flush ( Output () );
 
 			sign_off = TRUE;
 		}
@@ -10516,117 +10275,118 @@ file_system_handler(
 
 	done = FALSE;
 
-	if(raise_priority)
+	if ( raise_priority )
 	{
 		/* Raise the Task priority of the file system to 10
 		 * unless it already is running at priority 10 or higher.
 		 */
-		Forbid();
+		Forbid ();
 
 		old_priority = this_process->pr_Task.tc_Node.ln_Pri;
-		if(old_priority < 10)
-			SetTaskPri((struct Task *)this_process, 10);
+		if ( old_priority < 10 )
+			SetTaskPri ( (struct Task *)this_process, 10 );
 
-		Permit();
+		Permit ();
 	}
 
 	/* Check periodically for NetBIOS keep alive messages. */
-	TimerRequest->tr_node.io_Command	= TR_ADDREQUEST;
-	SMBFS_TIMER_SECONDS(TimerRequest->tr_time)		= 10;
-	SMBFS_TIMER_MICROSECONDS(TimerRequest->tr_time)		= 0;
+	TimerRequest->tr_node.io_Command				   = TR_ADDREQUEST;
+	SMBFS_TIMER_SECONDS ( TimerRequest->tr_time )	   = 10;
+	SMBFS_TIMER_MICROSECONDS ( TimerRequest->tr_time ) = 0;
 
-	SendIO((struct IORequest *)TimerRequest);
+	SendIO ( (struct IORequest *)TimerRequest );
 	TimerTicking = TRUE;
 
-	signal_mask = SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_D | SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_F | (1UL << FileSystemPort->mp_SigBit) | (1UL << TimerPort->mp_SigBit);
+	signal_mask = SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_D | SIGBREAKF_CTRL_E | SIGBREAKF_CTRL_F
+				  | ( 1UL << FileSystemPort->mp_SigBit ) | ( 1UL << TimerPort->mp_SigBit );
 
-	FD_ZERO(&read_fds);
+	FD_ZERO ( &read_fds );
 
 	do
 	{
 		/* If the server is currently connected, check if it has sent
 		 * a NetBIOS "keep alive" message and deal with it.
 		 */
-		if(check_for_netbios_keepalive && (server_fd = ServerData->server.mount_data.fd) >= 0)
+		if ( check_for_netbios_keepalive && ( server_fd = ServerData->server.mount_data.fd ) >= 0 )
 		{
-			int n;
+			S32 n;
 
 			/* We want to know if this socket has readable data for us. */
-			FD_SET(server_fd, &read_fds);
+			FD_SET ( server_fd, &read_fds );
 
 			signals = signal_mask;
 
 			/* Wait for the server to send something, a signal to be received
 			 * or the next file system packet to arrive.
 			 */
-			PROFILE_OFF();
+			PROFILE_OFF ();
 
-			n = WaitSelect(server_fd+1,&read_fds,NULL,NULL,NULL,&signals);
+			n = WaitSelect ( server_fd + 1, &read_fds, NULL, NULL, NULL, &signals );
 
-			PROFILE_ON();
+			PROFILE_ON ();
 
-			if(n > 0)
+			if ( n > 0 )
 			{
-				int num_bytes;
-				UBYTE data[4];
-				int error;
+				S32 num_bytes;
+				U8	data[4];
+				S32 error;
 
 				/* We need to pick up everything that might be waiting to be
 				 * read, but we need to stop reading from the socket as soon
 				 * as there is no further data.
 				 */
-				while(TRUE)
+				while ( TRUE )
 				{
 					/* Throw away what's waiting to be read. */
-					num_bytes = smb_discard_netbios_frames(&ServerData->server, server_fd, &error);
-					if(num_bytes != -1)
+					num_bytes = smb_discard_netbios_frames ( &ServerData->server, server_fd, &error );
+					if ( num_bytes != -1 )
 					{
-						int non_blocking_io;
+						S32 non_blocking_io;
 
-						SHOWMSG("checking for more data...");
+						SHOWMSG ( "checking for more data..." );
 
-						PROFILE_OFF();
+						PROFILE_OFF ();
 
 						non_blocking_io = TRUE;
-						IoctlSocket(server_fd, FIONBIO, &non_blocking_io);
+						IoctlSocket ( server_fd, FIONBIO, &non_blocking_io );
 
 						/* If there's what might be one NetBIOS header worth
 						 * of data waiting to be read, keep going.
 						 */
-						num_bytes = recv(server_fd, data, sizeof(data), MSG_PEEK);
-						if(num_bytes < 0)
+						num_bytes = recv ( server_fd, data, sizeof ( data ), MSG_PEEK );
+						if ( num_bytes < 0 )
 							error = errno;
 
 						non_blocking_io = FALSE;
-						IoctlSocket(server_fd, FIONBIO, &non_blocking_io);
+						IoctlSocket ( server_fd, FIONBIO, &non_blocking_io );
 
-						PROFILE_ON();
+						PROFILE_ON ();
 
-						if(num_bytes > 0)
+						if ( num_bytes > 0 )
 						{
-							D(("there's probably something waiting to be read... (%ld bytes)", num_bytes));
+							D ( ( "there's probably something waiting to be read... (%ld bytes)", num_bytes ) );
 							continue;
 						}
 
-						SHOWMSG("no more data's waiting");
+						SHOWMSG ( "no more data's waiting" );
 					}
 
 					/* If we ran into trouble we might want to shut down
 					 * the server connection...
 					 */
-					if(num_bytes < 0 && error != EWOULDBLOCK)
+					if ( num_bytes < 0 && error != EWOULDBLOCK )
 					{
-						D(("picked up trouble (error=%ld)",error));
+						D ( ( "picked up trouble (error=%ld)", error ) );
 
-						smb_check_server_connection(&ServerData->server, error);
+						smb_check_server_connection ( &ServerData->server, error );
 					}
 
-					SHOWMSG("and were'done here");
+					SHOWMSG ( "and were'done here" );
 					break;
 				}
 			}
 
-			D(("signals = 0x%08lx",signals));
+			D ( ( "signals = 0x%08lx", signals ) );
 
 			/* We don't want to call FD_ZERO() on each loop
 			 * count because it is costly. This is why we
@@ -10635,15 +10395,15 @@ file_system_handler(
 			 * iteration may end up changing the value of
 			 * ServerData->server.mount_data.fd.
 			 */
-			FD_CLR(server_fd, &read_fds);
+			FD_CLR ( server_fd, &read_fds );
 
 			check_for_netbios_keepalive = FALSE;
 
-			TimerRequest->tr_node.io_Command	= TR_ADDREQUEST;
-			SMBFS_TIMER_SECONDS(TimerRequest->tr_time)		= 10;
-			SMBFS_TIMER_MICROSECONDS(TimerRequest->tr_time)		= 0;
+			TimerRequest->tr_node.io_Command				   = TR_ADDREQUEST;
+			SMBFS_TIMER_SECONDS ( TimerRequest->tr_time )	   = 10;
+			SMBFS_TIMER_MICROSECONDS ( TimerRequest->tr_time ) = 0;
 
-			SendIO((struct IORequest *)TimerRequest);
+			SendIO ( (struct IORequest *)TimerRequest );
 			TimerTicking = TRUE;
 		}
 		/* The server connection isn't ready yet, so we wait for
@@ -10651,28 +10411,28 @@ file_system_handler(
 		 */
 		else
 		{
-			PROFILE_OFF();
+			PROFILE_OFF ();
 
-			signals = Wait(signal_mask);
+			signals = Wait ( signal_mask );
 
-			PROFILE_ON();
+			PROFILE_ON ();
 		}
 
 		/* Schedule an NetBIOS keep alive check? */
-		if(signals & (1UL << TimerPort->mp_SigBit))
+		if ( signals & ( 1UL << TimerPort->mp_SigBit ) )
 		{
-			SHOWMSG("scheduling a check for NetBIOS keep alive messages");
+			SHOWMSG ( "scheduling a check for NetBIOS keep alive messages" );
 
-			WaitIO((struct IORequest *)TimerRequest);
+			WaitIO ( (struct IORequest *)TimerRequest );
 			TimerTicking = FALSE;
 
 			check_for_netbios_keepalive = TRUE;
 		}
 
 		/* Stop the file system? */
-		if(signals & SIGBREAKF_CTRL_C)
+		if ( signals & SIGBREAKF_CTRL_C )
 		{
-			SHOWMSG("stop signal received; trying to quit...");
+			SHOWMSG ( "stop signal received; trying to quit..." );
 			Quit = TRUE;
 		}
 
@@ -10680,115 +10440,115 @@ file_system_handler(
 		 * are present, we always stick with keeping the file system
 		 * enabled.
 		 */
-		if (signals & SIGBREAKF_CTRL_E)
+		if ( signals & SIGBREAKF_CTRL_E )
 		{
 			/* Note that the volume node needs to be around so that
 			 * the Workbench and others can correctly report that
 			 * the file system is not currently operational.
 			 */
-			if(VolumeNodeAdded && file_system_disabled)
+			if ( VolumeNodeAdded && file_system_disabled )
 			{
-				SHOWMSG("re-enabling the file system");
+				SHOWMSG ( "re-enabling the file system" );
 
 				file_system_disabled = FALSE;
 
-				send_disk_change_notification(IECLASS_DISKINSERTED);
+				send_disk_change_notification ( IECLASS_DISKINSERTED );
 			}
 		}
 		/* Disable the file system? */
-		else if (signals & SIGBREAKF_CTRL_D)
+		else if ( signals & SIGBREAKF_CTRL_D )
 		{
-			if(VolumeNodeAdded && NOT file_system_disabled)
+			if ( VolumeNodeAdded && NOT file_system_disabled )
 			{
-				SHOWMSG("disabling the file system");
+				SHOWMSG ( "disabling the file system" );
 
 				file_system_disabled = TRUE;
 
-				send_disk_change_notification(IECLASS_DISKREMOVED);
+				send_disk_change_notification ( IECLASS_DISKREMOVED );
 			}
 		}
 
-		if(signals & (1UL << FileSystemPort->mp_SigBit))
+		if ( signals & ( 1UL << FileSystemPort->mp_SigBit ) )
 		{
+#if DEBUG
 			smbfs_timer_value start_time;
+#endif
 			struct DosPacket * dp;
-			struct Message * mn;
-			LONG res1,res2;
+			struct Message *   mn;
+			S32				   res1, res2;
 
-			while(TRUE)
+			while ( TRUE )
 			{
-				/* Count the number of packets currently waiting to be processed. */
-				#if DEBUG
+/* Count the number of packets currently waiting to be processed. */
+#if DEBUG
 				{
-					ULONG num_packets_waiting;
+					U32			  num_packets_waiting;
 					struct Node * ln;
 
-					Disable();
+					Disable ();
 
 					num_packets_waiting = 0;
 
-					for(ln = FileSystemPort->mp_MsgList.lh_Head ;
-					    ln->ln_Succ != NULL ;
-					    ln = ln->ln_Succ)
+					for ( ln = FileSystemPort->mp_MsgList.lh_Head; ln->ln_Succ != NULL; ln = ln->ln_Succ )
 					{
 						num_packets_waiting++;
 					}
 
-					Enable();
+					Enable ();
 
-					if (num_packets_waiting > 1)
-						D(("%lu packets are waiting to be processed", num_packets_waiting));
-					else if (num_packets_waiting == 1)
-						SHOWMSG("1 packet is waiting to be processed");
+					if ( num_packets_waiting > 1 )
+						D ( ( "%lu packets are waiting to be processed", num_packets_waiting ) );
+					else if ( num_packets_waiting == 1 )
+						SHOWMSG ( "1 packet is waiting to be processed" );
 					else
-						SHOWMSG("no packet is waiting to be processed");
+						SHOWMSG ( "no packet is waiting to be processed" );
 				}
-				#endif /* DEBUG */
+#endif /* DEBUG */
 
-				mn = GetMsg(FileSystemPort);
-				if(mn == NULL)
+				mn = GetMsg ( FileSystemPort );
+				if ( mn == NULL )
 					break;
 
 				dp = (struct DosPacket *)mn->mn_Node.ln_Name;
 
-				#if DEBUG
+#if DEBUG
 				{
 					/* We try to provide as much detail about the sender as
 					 * possible.
 					 */
-					if((dp->dp_Port->mp_Flags & PF_ACTION) == PA_SIGNAL)
+					if ( ( dp->dp_Port->mp_Flags & PF_ACTION ) == PA_SIGNAL )
 					{
 						const struct Process * sender = (struct Process *)dp->dp_Port->mp_SigTask;
 
 						/* Is this even a valid address? */
-						if(sender == NULL || TypeOfMem((APTR)sender) == 0)
+						if ( sender == NULL || TypeOfMem ( (PTR)sender ) == 0 )
 						{
-							D(("got packet; sender 0x%08lx", (ULONG)sender));
+							D ( ( "got packet; sender 0x%08lx", (U32)sender ) );
 						}
 						/* Is the sender a Task? */
-						else if (sender->pr_Task.tc_Node.ln_Type == NT_TASK)
+						else if ( sender->pr_Task.tc_Node.ln_Type == NT_TASK )
 						{
-							D(("got packet; sender '%s' (Task)",((struct Node *)dp->dp_Port->mp_SigTask)->ln_Name));
+							D ( ( "got packet; sender '%s' (Task)", ( (struct Node *)dp->dp_Port->mp_SigTask )->ln_Name ) );
 						}
 						/* Is this a Process with a CLI attached, e.g. a shell
 						 * command may have sent this packet?
 						 */
-						else if (sender->pr_Task.tc_Node.ln_Type == NT_PROCESS && sender->pr_CLI != ZERO)
+						else if ( sender->pr_Task.tc_Node.ln_Type == NT_PROCESS && sender->pr_CLI != ZERO )
 						{
-							const struct CommandLineInterface * cli = BADDR(sender->pr_CLI);
+							const struct CommandLineInterface * cli = BADDR ( sender->pr_CLI );
 
-							if (TypeOfMem((APTR)cli) != 0)
+							if ( TypeOfMem ( (PTR)cli ) != 0 )
 							{
-								LONG cli_number = 0;
-								LONG max_cli, i;
-								TEXT command_name[256];
+								S32	 cli_number = 0;
+								S32	 max_cli, i;
+								char command_name[256];
 
 								/* Is this a known interactive shell or just
 								 * a pointer which looks good enough?
 								 */
-								for(max_cli = MaxCli(), i = 1 ; i <= max_cli ; i++)
+								for ( max_cli = MaxCli (), i = 1; i <= max_cli; i++ )
 								{
-									if (FindCliProc(i) == sender)
+									if ( FindCliProc ( i ) == sender )
 									{
 										cli_number = i;
 										break;
@@ -10798,13 +10558,13 @@ file_system_handler(
 								/* Try to figure out the name of the shell
 								 * command, if possible.
 								 */
-								if(cli->cli_Module != ZERO)
+								if ( cli->cli_Module != ZERO )
 								{
-									TEXT * cmd = BADDR(cli->cli_CommandName);
-									int len;
+									STR cmd = BADDR ( cli->cli_CommandName );
+									S32 len;
 
 									len = cmd[0];
-									memcpy(command_name,&cmd[1],len);
+									memcpy ( command_name, &cmd[1], len );
 									command_name[len] = '\0';
 								}
 								else
@@ -10813,68 +10573,70 @@ file_system_handler(
 								}
 
 								/* Is a this a shell command? */
-								if(command_name[0] != '\0')
+								if ( command_name[0] != '\0' )
 								{
 									/* Is this a known interactive shell? */
-									if(cli_number > 0)
-										D(("got packet; sender '%s' (CLI #%ld)", command_name, cli_number));
+									if ( cli_number > 0 )
+										D ( ( "got packet; sender '%s' (CLI #%ld)", command_name, cli_number ) );
 									else
-										D(("got packet; sender '%s' (CLI 0x%08lx)", command_name, (ULONG)cli));
+										D ( ( "got packet; sender '%s' (CLI 0x%08lx)", command_name, (U32)cli ) );
 								}
 								/* No, it's just a shell. */
 								else
 								{
-									D(("got packet; sender '%s' (CLI 0x%08lx)",((struct Node *)dp->dp_Port->mp_SigTask)->ln_Name, (ULONG)cli));
+									D ( ( "got packet; sender '%s' (CLI 0x%08lx)",
+										  ( (struct Node *)dp->dp_Port->mp_SigTask )->ln_Name, (U32)cli ) );
 								}
 							}
 							/* Doesn't look like a valid CLI pointer. */
 							else
 							{
-								D(("got packet; sender '%s' (Process)",((struct Node *)dp->dp_Port->mp_SigTask)->ln_Name));
+								D ( ( "got packet; sender '%s' (Process)",
+									  ( (struct Node *)dp->dp_Port->mp_SigTask )->ln_Name ) );
 							}
 						}
 						/* Just a process, no CLI. */
-						else if (sender->pr_Task.tc_Node.ln_Type == NT_PROCESS)
+						else if ( sender->pr_Task.tc_Node.ln_Type == NT_PROCESS )
 						{
-							D(("got packet; sender '%s' (Process)",((struct Node *)dp->dp_Port->mp_SigTask)->ln_Name));
+							D ( ( "got packet; sender '%s' (Process)", ( (struct Node *)dp->dp_Port->mp_SigTask )->ln_Name ) );
 						}
 						/* Something else (hopefully). */
 						else
 						{
-							D(("got packet; sender '%s'",((struct Node *)dp->dp_Port->mp_SigTask)->ln_Name));
+							D ( ( "got packet; sender '%s'", ( (struct Node *)dp->dp_Port->mp_SigTask )->ln_Name ) );
 						}
 					}
 					else
 					{
-						D(("got packet (MsgPort=0x%08lx)", (ULONG)dp->dp_Port));
+						D ( ( "got packet (MsgPort=0x%08lx)", (U32)dp->dp_Port ) );
 					}
 				}
-				#endif /* DEBUG */
+#endif /* DEBUG */
 
-				/* We want to know how long it takes to process this packet. */
-				#if DEBUG
+/* We want to know how long it takes to process this packet. */
+#if DEBUG
 				{
-					GetSysTime((APTR)&start_time);
+					GetSysTime ( (PTR)&start_time );
 				}
-				#endif /* DEBUG */
+#endif /* DEBUG */
 
 				res2 = 0;
 
-				switch(dp->dp_Action)
+				switch ( dp->dp_Action )
 				{
 					case ACTION_DIE:
 
-						SHOWMSG("ACTION_DIE");
+						SHOWMSG ( "ACTION_DIE" );
 
-						if(IsListEmpty((struct List *)&FileList) && IsListEmpty((struct List *)&LockList))
+						if ( IsMinListEmpty ( &FileList ) && IsMinListEmpty ( &LockList ) )
 						{
-							SHOWMSG("no locks or files pending; quitting");
+							SHOWMSG ( "no locks or files pending; quitting" );
 
 							res1 = DOSTRUE;
 						}
 						else
 						{
-							SHOWMSG("locks or files still pending; cannot quit yet");
+							SHOWMSG ( "locks or files still pending; cannot quit yet" );
 
 							res1 = DOSFALSE;
 							res2 = ERROR_OBJECT_IN_USE;
@@ -10886,38 +10648,41 @@ file_system_handler(
 					case ACTION_CURRENT_VOLUME:
 						/* FileHandle->fh_Arg1 -> DeviceList, Unit */
 
-						res1 = Action_CurrentVolume((struct FileNode *)dp->dp_Arg1,&res2);
+						res1 = Action_CurrentVolume ( (struct FileNode *)dp->dp_Arg1, &res2 );
 						break;
 
 					case ACTION_LOCATE_OBJECT:
 						/* Lock,Name,Mode -> Lock */
 
-						res1 = Action_LocateObject(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),BADDR(dp->dp_Arg2),dp->dp_Arg3,&res2);
+						res1 = Action_LocateObject ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+													 BADDR ( dp->dp_Arg2 ), dp->dp_Arg3, &res2 );
 						break;
 
 					case ACTION_RENAME_DISK:
 						/* Name -> Bool */
 
-						res1 = Action_RenameDisk(BADDR(dp->dp_Arg1),&res2);
+						res1 = Action_RenameDisk ( BADDR ( dp->dp_Arg1 ), &res2 );
 						break;
 
 					case ACTION_FREE_LOCK:
 						/* Lock -> Bool */
 
-						res1 = Action_FreeLock((struct FileLock *)BADDR(dp->dp_Arg1),&res2);
+						res1 = Action_FreeLock ( (struct FileLock *)BADDR ( dp->dp_Arg1 ), &res2 );
 						break;
 
 					case ACTION_DELETE_OBJECT:
 						/* Lock,Name -> Bool */
 
-						res1 = Action_DeleteObject(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),BADDR(dp->dp_Arg2),&res2);
+						res1 = Action_DeleteObject ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+													 BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_RENAME_OBJECT:
 						/* Source lock,source name,destination lock,destination name -> Bool */
 
-						res1 = Action_RenameObject(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),BADDR(dp->dp_Arg2),
-							(struct FileLock *)BADDR(dp->dp_Arg3),BADDR(dp->dp_Arg4),&res2);
+						res1
+							= Action_RenameObject ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), BADDR ( dp->dp_Arg2 ),
+													(struct FileLock *)BADDR ( dp->dp_Arg3 ), BADDR ( dp->dp_Arg4 ), &res2 );
 
 						break;
 
@@ -10941,43 +10706,47 @@ file_system_handler(
 						 *       to work, contrary to what the official documentation
 						 *       says.
 						 */
-						res1 = Action_MoreCache(dp->dp_Arg1,&res2);
+						res1 = Action_MoreCache ( dp->dp_Arg1, &res2 );
 						break;
 
 					case ACTION_COPY_DIR:
 						/* Lock -> Lock */
 
-						res1 = Action_CopyDir(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),&res2);
+						res1 = Action_CopyDir ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), &res2 );
 						break;
 
 					case ACTION_SET_PROTECT:
 						/* (Ignore),Lock,Name,Mask -> Bool */
 
-						res1 = Action_SetProtect(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg2),BADDR(dp->dp_Arg3),dp->dp_Arg4,&res2);
+						res1 = Action_SetProtect ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ),
+												   dp->dp_Arg4, &res2 );
 						break;
 
 					case ACTION_CREATE_DIR:
 						/* Lock,Name -> Lock */
 
-						res1 = Action_CreateDir(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),BADDR(dp->dp_Arg2),&res2);
+						res1 = Action_CreateDir ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), BADDR ( dp->dp_Arg2 ),
+												  &res2 );
 						break;
 
 					case ACTION_EXAMINE_OBJECT:
 						/* FileLock,FileInfoBlock -> Bool */
 
-						res1 = Action_ExamineObject(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),(struct FileInfoBlock *)BADDR(dp->dp_Arg2),&res2);
+						res1 = Action_ExamineObject ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+													  (struct FileInfoBlock *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_EXAMINE_NEXT:
 						/* FileLock,FileInfoBlock -> Bool */
 
-						res1 = Action_ExamineNext(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),(struct FileInfoBlock *)BADDR(dp->dp_Arg2),&res2);
+						res1 = Action_ExamineNext ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+													(struct FileInfoBlock *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_DISK_INFO:
 						/* InfoData -> Bool */
 
-						Action_DiskInfo((struct InfoData *)BADDR(dp->dp_Arg1),&res2);
+						Action_DiskInfo ( (struct InfoData *)BADDR ( dp->dp_Arg1 ), &res2 );
 
 						/* This should always work. */
 						res1 = DOSTRUE;
@@ -10988,24 +10757,26 @@ file_system_handler(
 					case ACTION_INFO:
 						/* FileLock,InfoData -> Bool */
 
-						res1 = Action_Info(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),(struct InfoData *)BADDR(dp->dp_Arg2),&res2);
+						res1 = Action_Info ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+											 (struct InfoData *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_SET_COMMENT:
 						/* (Ignore),FileLock,Name,Comment -> Bool */
 
-						res1 = Action_SetComment(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg2),BADDR(dp->dp_Arg3),BADDR(dp->dp_Arg4),&res2);
+						res1 = Action_SetComment ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ),
+												   BADDR ( dp->dp_Arg4 ), &res2 );
 						break;
 
 					case ACTION_PARENT:
 						/* Lock -> Lock */
 
-						res1 = Action_Parent(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),&res2);
+						res1 = Action_Parent ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), &res2 );
 						break;
 
 					case ACTION_INHIBIT:
 
-						SHOWMSG("ACTION_INHIBIT");
+						SHOWMSG ( "ACTION_INHIBIT" );
 
 						res1 = DOSFALSE;
 						res2 = ERROR_ACTION_NOT_KNOWN;
@@ -11015,25 +10786,27 @@ file_system_handler(
 					case ACTION_SET_DATE:
 						/* (Ignore),FileLock,Name,DateStamp(APTR) -> Bool */
 
-						res1 = Action_SetDate(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg2),BADDR(dp->dp_Arg3),(struct DateStamp *)dp->dp_Arg4,&res2);
+						res1 = Action_SetDate ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ),
+												(struct DateStamp *)dp->dp_Arg4, &res2 );
 						break;
 
 					case ACTION_SAME_LOCK:
 						/* Lock,Lock -> Bool */
 
-						res1 = Action_SameLock(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),(struct FileLock *)BADDR(dp->dp_Arg2),&res2);
+						res1 = Action_SameLock ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+												 (struct FileLock *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_READ:
 						/* FileHandle->fh_Arg1,Buffer(APTR),Length -> Length */
 
-						res1 = Action_Read((struct FileNode *)dp->dp_Arg1,(APTR)dp->dp_Arg2,dp->dp_Arg3,&res2);
+						res1 = Action_Read ( (struct FileNode *)dp->dp_Arg1, (PTR)dp->dp_Arg2, dp->dp_Arg3, &res2 );
 						break;
 
 					case ACTION_WRITE:
 						/* FileHandle->fh_Arg1,Buffer(APTR),Length -> Length */
 
-						res1 = Action_Write((struct FileNode *)dp->dp_Arg1,(APTR)dp->dp_Arg2,dp->dp_Arg3,&res2);
+						res1 = Action_Write ( (struct FileNode *)dp->dp_Arg1, (PTR)dp->dp_Arg2, dp->dp_Arg3, &res2 );
 						break;
 
 					case ACTION_FINDUPDATE:
@@ -11041,103 +10814,107 @@ file_system_handler(
 					case ACTION_FINDOUTPUT:
 						/* FileHandle,FileLock,Name -> Bool */
 
-						res1 = Action_Find(dp->dp_Port,dp->dp_Action,(struct FileHandle *)BADDR(dp->dp_Arg1),(struct FileLock *)BADDR(dp->dp_Arg2),BADDR(dp->dp_Arg3),&res2);
+						res1 = Action_Find ( dp->dp_Port, dp->dp_Action, (struct FileHandle *)BADDR ( dp->dp_Arg1 ),
+											 (struct FileLock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ), &res2 );
 						break;
 
 					case ACTION_END:
 						/* FileHandle->fh_Arg1 -> Bool */
 
-						res1 = Action_End((struct FileNode *)dp->dp_Arg1,&res2);
+						res1 = Action_End ( (struct FileNode *)dp->dp_Arg1, &res2 );
 						break;
 
 					case ACTION_SEEK:
 						/* FileHandle->fh_Arg1,Position,Mode -> Position */
 
-						res1 = Action_Seek((struct FileNode *)dp->dp_Arg1,dp->dp_Arg2,dp->dp_Arg3,&res2);
+						res1 = Action_Seek ( (struct FileNode *)dp->dp_Arg1, dp->dp_Arg2, dp->dp_Arg3, &res2 );
 						break;
 
 					case ACTION_SET_FILE_SIZE:
 						/* FileHandle->fh_Arg1,Offset,Mode -> New file size */
 
-						res1 = Action_SetFileSize((struct FileNode *)dp->dp_Arg1,dp->dp_Arg2,dp->dp_Arg3,&res2);
+						res1 = Action_SetFileSize ( (struct FileNode *)dp->dp_Arg1, dp->dp_Arg2, dp->dp_Arg3, &res2 );
 						break;
 
 					case ACTION_WRITE_PROTECT:
 						/* Flag,Key -> Bool */
 
-						res1 = Action_WriteProtect(dp->dp_Arg1,dp->dp_Arg2,&res2);
+						res1 = Action_WriteProtect ( dp->dp_Arg1, dp->dp_Arg2, &res2 );
 						break;
 
 					case ACTION_FH_FROM_LOCK:
 						/* FileHandle(BPTR),FileLock -> Bool */
 
-						res1 = Action_FHFromLock((struct FileHandle *)BADDR(dp->dp_Arg1),(struct FileLock *)BADDR(dp->dp_Arg2),&res2);
+						res1 = Action_FHFromLock ( (struct FileHandle *)BADDR ( dp->dp_Arg1 ),
+												   (struct FileLock *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_IS_FILESYSTEM:
 
-						SHOWMSG("ACTION_IS_FILESYSTEM");
+						SHOWMSG ( "ACTION_IS_FILESYSTEM" );
 						res1 = DOSTRUE;
 						break;
 
 					case ACTION_CHANGE_MODE:
 						/* Type,Object,Mode -> Bool */
 
-						res1 = Action_ChangeMode(dp->dp_Port,dp->dp_Arg1,BADDR(dp->dp_Arg2),dp->dp_Arg3,&res2);
+						res1 = Action_ChangeMode ( dp->dp_Port, dp->dp_Arg1, BADDR ( dp->dp_Arg2 ), dp->dp_Arg3, &res2 );
 						break;
 
 					case ACTION_COPY_DIR_FH:
 						/* FileHandle->fh_Arg1 -> Bool */
 
-						res1 = Action_CopyDirFH(dp->dp_Port,(struct FileNode *)dp->dp_Arg1,&res2);
+						res1 = Action_CopyDirFH ( dp->dp_Port, (struct FileNode *)dp->dp_Arg1, &res2 );
 						break;
 
 					case ACTION_PARENT_FH:
 						/* FileHandle->fh_Arg1 -> Bool */
 
-						res1 = Action_ParentFH(dp->dp_Port,(struct FileNode *)dp->dp_Arg1,&res2);
+						res1 = Action_ParentFH ( dp->dp_Port, (struct FileNode *)dp->dp_Arg1, &res2 );
 						break;
 
 					case ACTION_EXAMINE_ALL:
 						/* FileLock,ExAllData(APTR),Size,Type,ExAllControl(APTR) -> Bool */
 
 						/* Pretend that we do not support the ExAll() functionality? */
-						if(DisableExAll)
+						if ( DisableExAll )
 						{
 							res1 = DOSFALSE;
 							res2 = ERROR_ACTION_NOT_KNOWN;
 							break;
 						}
 
-						res1 = Action_ExamineAll(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),(UBYTE *)dp->dp_Arg2,
-							dp->dp_Arg3,dp->dp_Arg4,(struct ExAllControl *)dp->dp_Arg5,&res2);
+						res1 = Action_ExamineAll ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), (U8 *)dp->dp_Arg2,
+												   dp->dp_Arg3, dp->dp_Arg4, (struct ExAllControl *)dp->dp_Arg5, &res2 );
 
 						break;
 
 					case ACTION_EXAMINE_FH:
 						/* FileHandle->fh_Arg1,FileInfoBlock -> Bool */
 
-						res1 = Action_ExamineFH((struct FileNode *)dp->dp_Arg1,(struct FileInfoBlock *)BADDR(dp->dp_Arg2),&res2);
+						res1 = Action_ExamineFH ( (struct FileNode *)dp->dp_Arg1, (struct FileInfoBlock *)BADDR ( dp->dp_Arg2 ),
+												  &res2 );
 						break;
 
 					case ACTION_EXAMINE_ALL_END:
 						/* FileLock,ExAllData(APTR),Size,Type,ExAllControl(APTR) -> Bool */
 
-						res1 = Action_ExamineAllEnd(dp->dp_Port,(struct FileLock *)BADDR(dp->dp_Arg1),(UBYTE *)dp->dp_Arg2,
-							dp->dp_Arg3,dp->dp_Arg4,(struct ExAllControl *)dp->dp_Arg5,&res2);
+						res1 = Action_ExamineAllEnd ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+													  (struct ExAllControl *)dp->dp_Arg5, &res2 );
 
 						break;
 
 					case ACTION_LOCK_RECORD:
 						/* FileHandle->fh_Arg1,position,length,mode,time-out -> Bool */
 
-						res1 = Action_LockRecord((struct FileNode *)dp->dp_Arg1,dp->dp_Arg2,dp->dp_Arg3,dp->dp_Arg4,(ULONG)dp->dp_Arg5,&res2);
+						res1 = Action_LockRecord ( (struct FileNode *)dp->dp_Arg1, dp->dp_Arg2, dp->dp_Arg3, dp->dp_Arg4,
+												   (U32)dp->dp_Arg5, &res2 );
 						break;
 
 					case ACTION_FREE_RECORD:
 						/* FileHandle->fh_Arg1,position,length -> Bool */
 
-						res1 = Action_FreeRecord((struct FileNode *)dp->dp_Arg1,dp->dp_Arg2,dp->dp_Arg3,&res2);
+						res1 = Action_FreeRecord ( (struct FileNode *)dp->dp_Arg1, dp->dp_Arg2, dp->dp_Arg3, &res2 );
 						break;
 
 					case ACTION_READ_LINK:
@@ -11150,28 +10927,28 @@ file_system_handler(
 						res2 = ERROR_ACTION_NOT_KNOWN;
 						break;
 
-	#if defined(ACTION_FILESYSTEM_ATTR)
+#if defined( ACTION_FILESYSTEM_ATTR )
 
 					case ACTION_FILESYSTEM_ATTR:
 
-						res1 = Action_FilesystemAttr((struct TagItem *)dp->dp_Arg1,&res2);
+						res1 = Action_FilesystemAttr ( (struct TagItem *)dp->dp_Arg1, &res2 );
 						break;
 
-	#endif /* ACTION_FILESYSTEM_ATTR */
+#endif /* ACTION_FILESYSTEM_ATTR */
 
 					default:
 
-						D(("Anything goes: dp->dp_Action=%ld (0x%lx)",dp->dp_Action,dp->dp_Action));
+						D ( ( "Anything goes: dp->dp_Action=%ld (0x%lx)", dp->dp_Action, dp->dp_Action ) );
 
 						res1 = DOSFALSE;
 						res2 = ERROR_ACTION_NOT_KNOWN;
 						break;
 				}
 
-				#if DEBUG
+#if DEBUG
 				{
 					smbfs_timer_value finish_time;
-					TEXT processing_time[30];
+					char			  processing_time[30];
 
 					/* Figure out how long it took to process this
 					 * packet. Because the system time may have been
@@ -11179,13 +10956,13 @@ file_system_handler(
 					 * and getting here, we need to make sure that time
 					 * didn't flow backwards...
 					 */
-					GetSysTime(&finish_time);
+					GetSysTime ( &finish_time );
 
-					if(-CmpTime(&finish_time,&start_time) >= 0)
+					if ( -CmpTime ( &finish_time, &start_time ) >= 0 )
 					{
-						int l;
+						S32 l;
 
-						SubTime(&finish_time,&start_time);
+						SubTime ( &finish_time, &start_time );
 
 						/* Print the processing time as the number of
 						 * seconds which have passed, without trailing
@@ -11193,104 +10970,103 @@ file_system_handler(
 						 * decimal point altogether if all trailing zeroes
 						 * have been removed.
 						 */
-						LocalSNPrintf(processing_time,sizeof(processing_time),"%lu.%06lu", SMBFS_TIMER_SECONDS(finish_time), SMBFS_TIMER_MICROSECONDS(finish_time));
+						LocalSNPrintf ( processing_time, sizeof ( processing_time ), "%lu.%06lu",
+										SMBFS_TIMER_SECONDS ( finish_time ), SMBFS_TIMER_MICROSECONDS ( finish_time ) );
 
-						l = strlen(processing_time);
-						while(l > 0 && processing_time[l-1] == '0')
+						l = strlen ( processing_time );
+						while ( l > 0 && processing_time[l - 1] == '0' )
 							l--;
 
-						if(l > 0 && processing_time[l-1] == '.')
+						if ( l > 0 && processing_time[l - 1] == '.' )
 							l--;
 
 						processing_time[l++] = 's';
-						processing_time[l] = '\0';
+						processing_time[l]	 = '\0';
 					}
 					else
 					{
-						strlcpy(processing_time,"unknown",sizeof(processing_time));
+						strlcpy ( processing_time, "unknown", sizeof ( processing_time ) );
 					}
 
-					D(("Returning packet with res1=%ld (0x%08lx) and res2=%ld (0x%08lx); processing time=%s\n",res1,res1,res2,res2,processing_time));
+					D ( ( "Returning packet with res1=%ld (0x%08lx) and res2=%ld (0x%08lx); processing time=%s\n", res1, res1,
+						  res2, res2, processing_time ) );
 				}
-				#endif /* DEBUG */
+#endif /* DEBUG */
 
-				ReplyPkt(dp,res1,res2);
+				ReplyPkt ( dp, res1, res2 );
 			}
 
 			/* Let's get paranoid: check if we should quit. */
-			if(SetSignal(0,0) & SIGBREAKF_CTRL_C)
+			if ( SetSignal ( 0, 0 ) & SIGBREAKF_CTRL_C )
 			{
-				SHOWMSG("stop signal received; trying to quit...");
+				SHOWMSG ( "stop signal received; trying to quit..." );
 				Quit = TRUE;
 
 				break;
 			}
 		}
 
-		#if DEBUG
+#if DEBUG
 		{
-			if(signals & SIGBREAKF_CTRL_F)
+			if ( signals & SIGBREAKF_CTRL_F )
 			{
 				struct FileNode * fn;
 				struct LockNode * ln;
 
-				SHOWMSG("list of open files:");
+				SHOWMSG ( "list of open files:" );
 
-				for(fn = (struct FileNode *)FileList.mlh_Head ;
-				    fn->fn_MinNode.mln_Succ != NULL ;
-				    fn = (struct FileNode *)fn->fn_MinNode.mln_Succ)
+				for ( fn = (struct FileNode *)FileList.mlh_Head; fn->fn_MinNode.mln_Succ != NULL;
+					  fn = (struct FileNode *)fn->fn_MinNode.mln_Succ )
 				{
-					D(("  name='%s'",escape_name(fn->fn_FullName)));
-					D(("  mode=%ld, offset=%s",fn->fn_Mode,convert_quad_to_string(&fn->fn_OffsetQuad)));
-					D((""));
+					D ( ( "  name='%s'", escape_name ( fn->fn_FullName ) ) );
+					D ( ( "  mode=%ld, offset=%s", fn->fn_Mode, convert_quad_to_string ( &fn->fn_OffsetQuad ) ) );
+					D ( ( "" ) );
 				}
 
-				SHOWMSG("list of allocated locks:");
+				SHOWMSG ( "list of allocated locks:" );
 
-				for(ln = (struct LockNode *)LockList.mlh_Head ;
-				    ln->ln_MinNode.mln_Succ != NULL ;
-				    ln = (struct LockNode *)ln->ln_MinNode.mln_Succ)
+				for ( ln = (struct LockNode *)LockList.mlh_Head; ln->ln_MinNode.mln_Succ != NULL;
+					  ln = (struct LockNode *)ln->ln_MinNode.mln_Succ )
 				{
-					D(("  name='%s'",escape_name(ln->ln_FullName)));
-					D(("  mode=%ld",ln->ln_FileLock.fl_Access));
-					D((""));
+					D ( ( "  name='%s'", escape_name ( ln->ln_FullName ) ) );
+					D ( ( "  mode=%ld", ln->ln_FileLock.fl_Access ) );
+					D ( ( "" ) );
 				}
 			}
 		}
-		#endif /* DEBUG */
+#endif /* DEBUG */
 
-		if(Quit)
+		if ( Quit )
 		{
-			if(IsListEmpty((struct List *)&FileList) && IsListEmpty((struct List *)&LockList))
+			if ( IsMinListEmpty ( &FileList ) && IsMinListEmpty ( &LockList ) )
 			{
-				SHOWMSG("no locks or files pending; quitting");
+				SHOWMSG ( "no locks or files pending; quitting" );
 				done = TRUE;
 			}
 			else
 			{
-				SHOWMSG("locks or files still pending; cannot quit yet");
+				SHOWMSG ( "locks or files still pending; cannot quit yet" );
 			}
 		}
-	}
-	while(NOT done);
+	} while ( NOT done );
 
-	if(raise_priority)
+	if ( raise_priority )
 	{
 		/* Restore the priority of the file system, unless the priority
 		 * has already been changed.
 		 */
-		Forbid();
+		Forbid ();
 
-		if(old_priority < 10 && this_process->pr_Task.tc_Node.ln_Pri == 10)
-			SetTaskPri((struct Task *)this_process, old_priority);
+		if ( old_priority < 10 && this_process->pr_Task.tc_Node.ln_Pri == 10 )
+			SetTaskPri ( (struct Task *)this_process, old_priority );
 
-		Permit();
+		Permit ();
 	}
 
-	if(sign_off)
-		LocalFPrintf(ZERO, "stopped.\n");
+	if ( sign_off )
+		LocalFPrintf ( ZERO, "stopped.\n" );
 
-	LEAVE();
+	LEAVE ();
 }
 
 /****************************************************************************/
@@ -11299,30 +11075,30 @@ file_system_handler(
  * conversion uses a local static buffer and returns a pointer
  * to the first digit of the string.
  */
-const char *
-convert_quad_to_string(const QUAD * number)
+CONST_STR
+convert_quad_to_string ( const QUAD * number )
 {
 	static char string[22]; /* 21 bytes should be sufficient. */
 
-	QUAD m = (*number);
-	ULONG n;
-	int len;
+	QUAD m = ( *number );
+	U32	 n;
+	S32	 len;
 
-	memset(string,'\0',sizeof(string));
+	memset ( string, '\0', sizeof ( string ) );
 
-	for(len = sizeof(string) - 2 ; len >= 0 ; )
+	for ( len = sizeof ( string ) - 2; len >= 0; )
 	{
-		n = divide_64_by_32(&m,10,&m);
+		n = divide_64_by_32 ( &m, 10, &m );
 
 		string[len--] = '0' + n;
 
-		if(m.High == 0 && m.Low == 0)
+		if ( m.High == 0 && m.Low == 0 )
 			break;
 	}
 
-	ASSERT( len+1 >= 0 );
+	ASSERT ( len + 1 >= 0 );
 
-	return(&string[len+1]);
+	return ( &string[len + 1] );
 }
 
 /****************************************************************************/
@@ -11333,37 +11109,36 @@ convert_quad_to_string(const QUAD * number)
  * Returns strlen(src); if retval >= siz, truncation occurred.
  */
 size_t
-strlcpy(char *dst, const char *src, size_t siz)
+strlcpy ( STR dst, CONST_STR src, size_t siz )
 {
-	char *d = dst;
-	const char *s = src;
-	size_t n = siz;
-	size_t result;
+	STR		  d = dst;
+	CONST_STR s = src;
+	size_t	  n = siz;
+	size_t	  result;
 
 	/* Copy as many bytes as will fit */
-	if(n != 0 && --n != 0)
+	if ( n != 0 && --n != 0 )
 	{
 		do
 		{
-			if(((*d++) = (*s++)) == '\0')
+			if ( ( ( *d++ ) = ( *s++ ) ) == '\0' )
 				break;
-		}
-		while(--n != 0);
+		} while ( --n != 0 );
 	}
 
 	/* Not enough room in dst, add NUL and traverse rest of src */
-	if(n == 0)
+	if ( n == 0 )
 	{
-		if(siz != 0)
-			(*d) = '\0';	/* NUL-terminate dst */
+		if ( siz != 0 )
+			( *d ) = '\0'; /* NUL-terminate dst */
 
-		while((*s++) != '\0')
+		while ( ( *s++ ) != '\0' )
 			;
 	}
 
-	result = s - src - 1;	/* count does not include NUL */
+	result = s - src - 1; /* count does not include NUL */
 
-	return(result);
+	return ( result );
 }
 
 /*
@@ -11374,44 +11149,44 @@ strlcpy(char *dst, const char *src, size_t siz)
  * If retval >= siz, truncation occurred.
  */
 size_t
-strlcat(char *dst, const char *src, size_t siz)
+strlcat ( STR dst, CONST_STR src, size_t siz )
 {
-	char *d = dst;
-	const char *s = src;
-	size_t n = siz;
-	size_t dlen;
-	size_t result;
+	STR		  d = dst;
+	CONST_STR s = src;
+	size_t	  n = siz;
+	size_t	  dlen;
+	size_t	  result;
 
 	/* Find the end of dst and adjust bytes left but don't go past end */
-	while(n-- != 0 && (*d) != '\0')
+	while ( n-- != 0 && ( *d ) != '\0' )
 		d++;
 
 	dlen = d - dst;
-	n = siz - dlen;
+	n	 = siz - dlen;
 
-	if(n == 0)
+	if ( n == 0 )
 	{
-		result = dlen + strlen(s);
+		result = dlen + strlen ( s );
 	}
 	else
 	{
-		while((*s) != '\0')
+		while ( ( *s ) != '\0' )
 		{
-			if(n != 1)
+			if ( n != 1 )
 			{
-				(*d++) = (*s);
+				( *d++ ) = ( *s );
 				n--;
 			}
 
 			s++;
 		}
 
-		(*d) = '\0';
+		( *d ) = '\0';
 
-		result = dlen + (s - src);	/* count does not include NUL */
+		result = dlen + ( s - src ); /* count does not include NUL */
 	}
 
-	return(result);
+	return ( result );
 }
 
 /****************************************************************************/
@@ -11419,8 +11194,8 @@ strlcat(char *dst, const char *src, size_t siz)
 /* Wrapper function for case-insensitive string comparison, as used
  * by the SMB url parser.
  */
-LONG
-smbfs_strncasecmp(const char *a, const char *b, LONG n)
+S32
+smbfs_strncasecmp ( CONST_STR a, CONST_STR b, S32 n )
 {
-	return(Strnicmp((STRPTR)a, (STRPTR)b, n));
+	return ( Strnicmp ( (STR)a, (STR)b, n ) );
 }

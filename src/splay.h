@@ -33,6 +33,8 @@
 #ifndef _SPLAY_H
 #define _SPLAY_H
 
+#include "smbfs_types.h"
+
 /****************************************************************************/
 
 /* This enables the use of splay trees for faster validation of
@@ -47,11 +49,11 @@
 
 /****************************************************************************/
 
-typedef void * splay_key_t;
+typedef PTR splay_key_t;
 
 /****************************************************************************/
 
-typedef int (*splay_key_compare_t)(const splay_key_t a, const splay_key_t b);
+typedef S32 (*splay_key_compare_t)(const splay_key_t a, const splay_key_t b);
 
 /****************************************************************************/
 
@@ -61,7 +63,7 @@ struct splay_node
 	struct splay_node *	sn_right;		/* Right child */
 	splay_key_t			sn_key;			/* Unique identifier */
 	struct splay_node *	sn_next;		/* For duplicates */
-	APTR				sn_userdata;	/* For embedding */
+	PTR				sn_userdata;	/* For embedding */
 };
 
 struct splay_tree

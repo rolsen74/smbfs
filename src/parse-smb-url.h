@@ -33,6 +33,8 @@
 #ifndef _PARSE_SMB_URL_H
 #define _PARSE_SMB_URL_H
 
+#include "smbfs_types.h"
+
 /****************************************************************************/
 
 #include <stddef.h>
@@ -45,19 +47,19 @@ struct smb_url_args
 	/* Each string pointer is either a NULL pointer (not provided by the
 	 * URI text), or it points to a NUL-terminated string.
 	 */
-	char * domain;
-	char * username;
-	char * password;
-	char * server;
-	char * port;
-	char * share;
-	char * path;
+	STR domain;
+	STR username;
+	STR password;
+	STR server;
+	STR port;
+	STR share;
+	STR path;
 };
 
 /****************************************************************************/
 
-int could_be_smb_url(const char * arg);
-struct smb_url_args * parse_smb_url_args(const char * arg);
+S32 could_be_smb_url(CONST_STR arg);
+struct smb_url_args * parse_smb_url_args(CONST_STR arg);
 void free_smb_url_args(struct smb_url_args *args);
 
 /****************************************************************************/

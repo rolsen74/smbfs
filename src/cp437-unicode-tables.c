@@ -9,12 +9,13 @@
 
 // --
 
+#include "smbfs_types.h"
 #include <stdio.h>
 #include <string.h>
 
 /* Source: ftp://ftp.unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/CP437.TXT (2018-05-10) */
 
-const unsigned int cp437_to_unicode[256] =
+const U32 cp437_to_unicode[256] =
 {
    /*
     *    Name:     cp437_DOSLatinUS to Unicode table
@@ -293,15 +294,16 @@ const unsigned int cp437_to_unicode[256] =
 };
 
 int
-main(int argc,char ** argv)
+main(void)
 {
-	unsigned char unicode_to_cp437[256];
-	int i;
-	int c;
+	U8 unicode_to_cp437[256];
+	S32 i;
+	S32 c;
 	
 	memset(unicode_to_cp437,0,sizeof(unicode_to_cp437));
 	
-	printf("const unsigned char cp437_to_unicode[256] =\n{\n");
+	puts("#include \"cp437.h\"\n");
+	printf("const U8 cp437_to_unicode[256] =\n{\n");
 	
 	for(i = 0 ; i < 256 ; i++)
 	{
@@ -326,7 +328,7 @@ main(int argc,char ** argv)
 	
 	printf("};\n\n");
 
-	printf("const unsigned char unicode_to_cp437[256] =\n{\n");
+	printf("const U8 unicode_to_cp437[256] =\n{\n");
 	
 	for(i = 0 ; i < 256 ; i++)
 	{

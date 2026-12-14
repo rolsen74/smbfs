@@ -21,27 +21,26 @@
 #ifndef _SMB_H
 #define _SMB_H
 
+#include "smbfs_types.h"
+
 #define SMB_MAXNAMELEN 255
 
-typedef unsigned char	byte;
-typedef unsigned short	word;
-typedef unsigned long	dword;
 
 /*
  * Set/Get values in SMB-byte order
  */
 
-#define PVAL(buf,pos)		((unsigned)BVAL(buf,pos))
+#define PVAL(buf,pos)		((U32)BVAL(buf,pos))
 
-#define BVAL(buf,pos)		(((unsigned char *)(buf))[pos])
-#define WVAL(buf,pos)		(((word)PVAL(buf,pos))|((word)PVAL(buf,(pos)+1))<<8)
-#define DVAL(buf,pos)		(((dword)WVAL(buf,pos))|((dword)WVAL(buf,(pos)+2))<<16)
+#define BVAL(buf,pos)		(((U8 *)(buf))[pos])
+#define WVAL(buf,pos)		(((U16)PVAL(buf,pos))|((U16)PVAL(buf,(pos)+1))<<8)
+#define DVAL(buf,pos)		(((U32)WVAL(buf,pos))|((U32)WVAL(buf,(pos)+2))<<16)
 
 #define BSET(buf,pos,val)	(BVAL(buf,pos)=((val) & 0xFF))
-#define WSET(buf,pos,val)	do { BVAL(buf,pos)=((val) & 0xFF); BVAL(buf,(pos)+1)=(((unsigned)(val))>>8) & 0xFF; } while (0)
-#define DSET(buf,pos,val)	do { WSET(buf,pos,(val)); WSET(buf,(pos)+2,((unsigned)(val))>>16); } while (0)
+#define WSET(buf,pos,val)	do { BVAL(buf,pos)=((val) & 0xFF); BVAL(buf,(pos)+1)=(((U32)(val))>>8) & 0xFF; } while (0)
+#define DSET(buf,pos,val)	do { WSET(buf,pos,(val)); WSET(buf,(pos)+2,((U32)(val))>>16); } while (0)
 
-#define smb_base(buf)	((byte *)(((byte *)(buf))+4))
+#define smb_base(buf)	((U8 *)(((U8 *)(buf))+4))
 
 enum smb_protocol
 {
@@ -63,10 +62,10 @@ enum smb_conn_state
 
 struct smb_dskattr
 {
-	dword total;
-	dword allocblocks;
-	dword blocksize;
-	dword free;
+	U32 total;
+	U32 allocblocks;
+	U32 blocksize;
+	U32 free;
 };
 
 /*
@@ -74,8 +73,8 @@ struct smb_dskattr
  */
 struct smb_dirent
 {
-	word			fileid;					/* What id to handle a file with? */
-	dword			attr;					/* Attribute fields, DOS value */
+	U16			fileid;					/* What id to handle a file with? */
+	U32			attr;					/* Attribute fields, DOS value */
 
 	time_t			atime, mtime, 
 					wtime, ctime;			/* Times, as seen by the server, normalized
@@ -83,19 +82,19 @@ struct smb_dirent
 											 * proc.c
 											 */
 
-	dword			size_low;				/* File size (least significant 32 bits). */
-	dword			size_high;				/* File size (most significant 32 bits). */
+	U32			size_low;				/* File size (least significant 32 bits). */
+	U32			size_high;				/* File size (most significant 32 bits). */
 
-	char *			complete_path;			/* Complete path, MS-DOS notation, with '\' */
+	STR			complete_path;			/* Complete path, MS-DOS notation, with '\' */
 	size_t			complete_path_size;		/* Number of bytes allocated for name; this is
 											 * used only by the directory reader and
 											 * the cache.
 											 */
 
-	int				len;					/* Name length. */
+	S32				len;					/* Name length. */
 
-	unsigned		opened:1;				/* is it open on the fileserver? */
-	unsigned		writable:1;				/* was opened for read/write access? */
+	U32		opened:1;				/* is it open on the fileserver? */
+	U32		writable:1;				/* was opened for read/write access? */
 };
 
 #endif /* _SMB_H */

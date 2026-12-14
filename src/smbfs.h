@@ -151,41 +151,41 @@ extern struct SocketIFace *	ISocket;
 /****************************************************************************/
 
 #ifndef h_errno
-extern int h_errno;
+extern S32 h_errno;
 #endif
 
 /****************************************************************************/
 
-extern int BroadcastNameQuery(const char *name, const char *scope, UBYTE *address);
-extern int SendNetBIOSStatusQuery(struct sockaddr_in sox,char * server_name,int server_name_size,char * workgroup_name,int workgroup_name_size);
-extern LONG compare_names(const TEXT * a,const TEXT * b);
-extern LONG get_time_zone_delta(void);
-extern STRPTR posix_strerror(int error);
-extern STRPTR host_strerror(int error);
+extern S32 BroadcastNameQuery(CONST_STR name, CONST_STR scope, U8 *address);
+extern S32 SendNetBIOSStatusQuery(struct sockaddr_in sox,STR server_name,S32 server_name_size,STR workgroup_name,S32 workgroup_name_size);
+extern S32 compare_names(CONST_STR a,CONST_STR b);
+extern S32 get_time_zone_delta(void);
+extern STR posix_strerror(S32 error);
+extern STR host_strerror(S32 error);
 extern time_t tm_to_seconds(const struct tm * const tm);
-extern ULONG get_current_time(void);
+extern U32 get_current_time(void);
 extern void seconds_to_tm(time_t seconds,struct tm * tm);
-extern void VARARGS68K report_error(const TEXT * fmt,...);
-extern void string_toupper(STRPTR s);
-extern void VARARGS68K LocalSNPrintf(STRPTR buffer, int limit, const TEXT * formatString,...);
-extern TEXT * escape_name(const TEXT * name);
-extern const char * convert_quad_to_string(const QUAD * number);
+extern void VARARGS68K report_error(CONST_STR fmt,...);
+extern void string_toupper(STR s);
+extern void VARARGS68K LocalSNPrintf(STR buffer, S32 limit, CONST_STR formatString,...);
+extern STR escape_name(CONST_STR name);
+extern CONST_STR convert_quad_to_string(const QUAD * number);
 
 /****************************************************************************/
 
-size_t strlcpy(char *dst, const char *src, size_t siz);
-size_t strlcat(char *dst, const char *src, size_t siz);
+size_t strlcpy(STR dst, CONST_STR src, size_t siz);
+size_t strlcat(STR dst, CONST_STR src, size_t siz);
 
 /****************************************************************************/
 
-extern void smb_encrypt(const unsigned char *passwd, const unsigned char *c8, unsigned char *p24);
-extern void smb_nt_encrypt(const unsigned char *passwd, const unsigned char *c8, unsigned char *p24);
+extern void smb_encrypt(const U8 *passwd, const U8 *c8, U8 *p24);
+extern void smb_nt_encrypt(const U8 *passwd, const U8 *c8, U8 *p24);
 
 /****************************************************************************/
 
-extern void free_memory(APTR address);
-extern APTR allocate_memory(LONG size);
-extern APTR allocate_cleared_memory(LONG count, LONG record_size);
+extern void free_memory(PTR address);
+extern PTR allocate_memory(S32 size);
+extern PTR allocate_cleared_memory(S32 count, S32 record_size);
 
 #define malloc(s) allocate_memory(s)
 #define free(m) free_memory(m)
@@ -193,7 +193,7 @@ extern APTR allocate_cleared_memory(LONG count, LONG record_size);
 
 /****************************************************************************/
 
-extern LONG smbfs_strncasecmp(const char *a, const char *b, LONG n);
+extern S32 smbfs_strncasecmp(CONST_STR a, CONST_STR b, S32 n);
 
 /****************************************************************************/
 
@@ -203,7 +203,7 @@ extern LONG smbfs_strncasecmp(const char *a, const char *b, LONG n);
 	#define memcpy(to,from,size) \
 		do \
 		{ \
-			ASSERT(((const char *)(to)) >= ((const char *)(from))+(size) || ((const char *)(from)) >= ((const char*)(to))+(size)); \
+			ASSERT(((CONST_STR)(to)) >= ((CONST_STR)(from))+(size) || ((CONST_STR)(from)) >= ((CONST_STR)(to))+(size)); \
 			CopyMem((APTR)(from),(APTR)(to),(ULONG)(size)); \
 		} \
 		while(0)

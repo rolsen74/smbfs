@@ -66,7 +66,7 @@ reset_dircache (dircache_t * dircache)
 /* Return the number of directory cache entries still
  * available to be filled with data.
  */
-int
+S32
 get_dircache_entries_available(const dircache_t * dircache)
 {
 	ASSERT( dircache != NULL );
@@ -166,7 +166,7 @@ invalidate_dircache(dircache_t * dircache)
 static void
 free_dircache(dircache_t * dircache)
 {
-	int i;
+	S32 i;
 
 	ASSERT( dircache != NULL );
 
@@ -182,12 +182,12 @@ free_dircache(dircache_t * dircache)
 /*****************************************************************************/
 
 static dircache_t *
-allocate_dircache(int cache_size)
+allocate_dircache(S32 cache_size)
 {
-	const int complete_path_size = SMB_MAXNAMELEN + 1;
+	const S32 complete_path_size = SMB_MAXNAMELEN + 1;
 	dircache_t * result = NULL;
 	dircache_t * dircache;
-	int i;
+	S32 i;
 
 	ENTER();
 
@@ -240,12 +240,12 @@ cleanup_server_dircache(struct smba_server * server)
 
 /*****************************************************************************/
 
-static int
-setup_server_dircache(struct smba_server * server, int cache_size, int dircache_list_size)
+static S32
+setup_server_dircache(struct smba_server * server, S32 cache_size, S32 dircache_list_size)
 {
 	dircache_t * dircache;
-	int result = -1;
-	int i;
+	S32 result = -1;
+	S32 i;
 
 	if(dircache_list_size < 1)
 		dircache_list_size = 1;
@@ -278,21 +278,25 @@ setup_server_dircache(struct smba_server * server, int cache_size, int dircache_
 /* This is used by the splay tree functions to compare individual
  * key values. These key values are smba_file_t addresses.
  */
-static int
-compare_files_by_address(const BYTE * a, const BYTE * b)
+static S32
+compare_files_by_address ( const splay_key_t a, const splay_key_t b )
 {
-	int result;
+	uintptr_t address_a;
+	uintptr_t address_b;
 
-	if (a < b)
-		result = -1;
-	else if (a == b)
-		result = 0;
-	else
-		result = 1;
+	address_a = (uintptr_t)a;
+	address_b = (uintptr_t)b;
 
-	return(result);
+	return ( ( address_a > address_b ) - ( address_a < address_b ) );
 }
 
+// --
+
+static S32
+compare_files_by_name ( const splay_key_t a, const splay_key_t b )
+{
+	return ( compare_names ( a, b ) );
+}
 #endif /* USE_SPLAY_TREE */
 
 /*****************************************************************************/
@@ -304,9 +308,9 @@ init_open_file_list(smba_server_t *res)
 
 	#ifdef USE_SPLAY_TREE
 	{
-		splay_tree_init(&res->open_file_address_tree, (splay_key_compare_t)compare_files_by_address);
+		splay_tree_init(&res->open_file_address_tree, compare_files_by_address);
 
-		splay_tree_init(&res->open_file_name_tree, (splay_key_compare_t)compare_names);
+		splay_tree_init(&res->open_file_name_tree, compare_files_by_name);
 		res->open_file_name_tree.st_allow_duplicates = TRUE;
 	}
 	#endif /* USE_SPLAY_TREE */
@@ -314,39 +318,39 @@ init_open_file_list(smba_server_t *res)
 
 /*****************************************************************************/
 
-static int
+static S32
 smba_connect (
 	smba_connect_parameters_t *	connect_parameters,
 	struct sockaddr_in			server_ip_addr,
-	const char *				tcp_service_name,
-	int							use_E,
-	const char *				workgroup_name,
-	int							cache_size,
-	int							opt_cache_tables,
-	int							max_transmit,
-	int							timeout,
-	int							opt_raw_smb,
-	int							opt_unicode,
-	int							opt_prefer_core_protocol,
-	int							opt_case_sensitive,
-	int							opt_session_setup_delay_unicode,
-	int							opt_write_behind,
-	int							opt_smb_request_write_threshold,
-	int							opt_smb_request_read_threshold,
-	int							opt_scatter_gather,
-	int							opt_tcp_no_delay,
-	int							opt_socket_receive_buffer_size,
-	int							opt_socket_send_buffer_size,
-	int *						error_ptr,
-	int *						smb_error_class_ptr,
-	int *						smb_error_ptr,
+	CONST_STR				tcp_service_name,
+	S32							use_E,
+	CONST_STR				workgroup_name,
+	S32							cache_size,
+	S32							opt_cache_tables,
+	S32							max_transmit,
+	S32							timeout,
+	S32							opt_raw_smb,
+	S32							opt_unicode,
+	S32							opt_prefer_core_protocol,
+	S32							opt_case_sensitive,
+	S32							opt_session_setup_delay_unicode,
+	S32							opt_write_behind,
+	S32							opt_smb_request_write_threshold,
+	S32							opt_smb_request_read_threshold,
+	S32							opt_scatter_gather,
+	S32							opt_tcp_no_delay,
+	S32							opt_socket_receive_buffer_size,
+	S32							opt_socket_send_buffer_size,
+	S32 *						error_ptr,
+	S32 *						smb_error_class_ptr,
+	S32 *						smb_error_ptr,
 	smba_server_t **			smba_server_ptr)
 {
 	smba_server_t *res;
 	struct smb_mount_data data;
 	char hostname[MAXHOSTNAMELEN], *s;
 	struct servent * servent;
-	int result = -1;
+	S32 result = -1;
 
 	(*smba_server_ptr) = NULL;
 
@@ -472,7 +476,7 @@ smba_connect (
 	if(tcp_service_name[0] != '\0')
 	{
 		/* Try to find a service whose name matches. */
-		servent = getservbyname((char *)tcp_service_name,"tcp");
+		servent = getservbyname((STR)tcp_service_name,"tcp");
 		if(servent != NULL)
 		{
 			data.addr.sin_port = servent->s_port;
@@ -481,8 +485,8 @@ smba_connect (
 		}
 		else
 		{
-			long int n;
-			char * str;
+			S32 n;
+			STR str;
 
 			/* Try again, this time converting what's
 			 * hopefully a number in the range
@@ -516,7 +520,7 @@ smba_connect (
 	}
 	else if (res->server.raw_smb)
 	{
-		int port;
+		S32 port;
 
 		servent = getservbyname("microsoft-ds","tcp");
 		if(servent != NULL)
@@ -530,7 +534,7 @@ smba_connect (
 	}
 	else
 	{
-		int port;
+		S32 port;
 
 		servent = getservbyname("netbios-ssn","tcp");
 		if(servent != NULL)
@@ -648,10 +652,10 @@ smba_disconnect (smba_server_t * server)
 
 /*****************************************************************************/
 
-static int
+static S32
 file_attributes_are_stale(const smba_file_t * f)
 {
-	int stale;
+	S32 stale;
 
 	ASSERT( f != NULL );
 
@@ -661,7 +665,7 @@ file_attributes_are_stale(const smba_file_t * f)
 	}
 	else
 	{
-		ULONG now = get_current_time();
+		U32 now = get_current_time();
 
 		stale = (now > f->attr_time && (now - f->attr_time) > ATTR_CACHE_TIME);
 	}
@@ -671,11 +675,11 @@ file_attributes_are_stale(const smba_file_t * f)
 
 /*****************************************************************************/
 
-static int
-make_open (smba_file_t * f, int need_fid, int writable, int truncate_file, int * error_ptr)
+static S32
+make_open (smba_file_t * f, S32 need_fid, S32 writable, S32 truncate_file, S32 * error_ptr)
 {
 	smba_server_t *server;
-	int result;
+	S32 result;
 
 	ENTER();
 
@@ -826,17 +830,17 @@ remove_smba_file(smba_server_t * s, smba_file_t *f)
 
 /*****************************************************************************/
 
-int
+S32
 smba_open (
 	smba_server_t * s,
-	const char *name,
-	int writable,
-	int truncate_file,
+	CONST_STR name,
+	S32 writable,
+	S32 truncate_file,
 	smba_file_t ** file,
-	int * error_ptr)
+	S32 * error_ptr)
 {
 	smba_file_t *f;
-	int result;
+	S32 result;
 
 	(*file) = NULL;
 
@@ -851,7 +855,7 @@ smba_open (
 
 	memset(f, 0, sizeof(*f));
 
-	f->dirent.complete_path = (char *)name;
+	f->dirent.complete_path = (STR)name;
 	f->dirent.len = strlen (name);
 	f->server = s;
 
@@ -885,10 +889,10 @@ smba_open (
 
 /*****************************************************************************/
 
-static int
-write_attr (smba_file_t * f, int * error_ptr)
+static S32
+write_attr (smba_file_t * f, S32 * error_ptr)
 {
-	int result;
+	S32 result;
 
 	D(("file '%s'", escape_name(f->dirent.complete_path)));
 
@@ -899,7 +903,7 @@ write_attr (smba_file_t * f, int * error_ptr)
 		/* Copy these, because make_open() may overwrite them. */
 		time_t mtime = f->dirent.mtime;
 		time_t ctime = f->dirent.ctime;
-		dword attr = f->dirent.attr;
+		U32 attr = f->dirent.attr;
 
 		D(("mtime = %lu",f->dirent.mtime));
 		D(("ctime = %lu",f->dirent.ctime));
@@ -928,7 +932,7 @@ write_attr (smba_file_t * f, int * error_ptr)
 		/* Copy these, because make_open() may overwrite them. */
 		time_t mtime = f->dirent.mtime;
 		time_t ctime = f->dirent.ctime;
-		dword attr = f->dirent.attr;
+		U32 attr = f->dirent.attr;
 
 		D(("mtime = %lu",f->dirent.mtime));
 		D(("ctime = %lu",f->dirent.ctime));
@@ -987,10 +991,10 @@ write_attr (smba_file_t * f, int * error_ptr)
 
 /*****************************************************************************/
 
-static int
+static S32
 file_is_valid(smba_server_t * s, const smba_file_t * f)
 {
-	int is_valid;
+	S32 is_valid;
 
 	#ifndef USE_SPLAY_TREE
 	{
@@ -1027,7 +1031,7 @@ smba_close (smba_server_t * s, smba_file_t * f)
 
 	if (file_is_valid(s, f))
 	{
-		int ignored_error;
+		S32 ignored_error;
 
 		remove_smba_file(s, f);
 
@@ -1070,12 +1074,12 @@ smba_close (smba_server_t * s, smba_file_t * f)
 
 /*****************************************************************************/
 
-int
-smba_read (smba_file_t * f, char *data, long len, const QUAD * const offset, int * error_ptr)
+S32
+smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * error_ptr)
 {
-	int max_receive = f->server->server.max_recv;
-	int num_bytes_read = 0;
-	int result;
+	S32 max_receive = f->server->server.max_recv;
+	S32 num_bytes_read = 0;
+	S32 result;
 
 	result = make_open (f, open_need_fid, open_read_only, open_dont_truncate, error_ptr);
 	if (result < 0)
@@ -1087,8 +1091,8 @@ smba_read (smba_file_t * f, char *data, long len, const QUAD * const offset, int
 	if (f->server->server.protocol >= PROTOCOL_LANMAN1 && !f->server->server.prefer_core_protocol)
 	{
 		QUAD position_quad = (*offset);
-		int max_readx_size;
-		int count;
+		S32 max_readx_size;
+		S32 count;
 
 		/* Calculate the maximum number of bytes that could be transferred with
 		 * a single SMBreadX packet...
@@ -1149,9 +1153,9 @@ smba_read (smba_file_t * f, char *data, long len, const QUAD * const offset, int
 	/* SMB_COM_READ_RAW and SMB_COM_WRITE_RAW supported? */
 	else if ((f->server->server.capabilities & CAP_RAW_MODE) != 0)
 	{
-		int max_raw_size = f->server->server.max_raw_size;
+		S32 max_raw_size = f->server->server.max_raw_size;
 		QUAD position_quad = (*offset);
-		int n;
+		S32 n;
 
 		do
 		{
@@ -1190,9 +1194,9 @@ smba_read (smba_file_t * f, char *data, long len, const QUAD * const offset, int
 	}
 	else
 	{
-		int max_size_smb_com_read;
+		S32 max_size_smb_com_read;
 		off_t position = offset->Low;
-		int count;
+		S32 count;
 
 		/* Calculate the maximum number of bytes that could be transferred with
 		 * a single SMBread packet...
@@ -1266,12 +1270,12 @@ smba_read (smba_file_t * f, char *data, long len, const QUAD * const offset, int
 
 /*****************************************************************************/
 
-int
-smba_write (smba_file_t * f, const char *data, long len, const QUAD * const offset, int * error_ptr)
+S32
+smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset, S32 * error_ptr)
 {
-	int num_bytes_written = 0;
-	int max_buffer_size;
-	int result;
+	S32 num_bytes_written = 0;
+	S32 max_buffer_size;
+	S32 result;
 
 	result = make_open (f, open_need_fid, open_writable, open_dont_truncate, error_ptr);
 	if (result < 0)
@@ -1285,8 +1289,8 @@ smba_write (smba_file_t * f, const char *data, long len, const QUAD * const offs
 	if (f->server->server.protocol >= PROTOCOL_LANMAN1 && !f->server->server.prefer_core_protocol)
 	{
 		QUAD position_quad = (*offset);
-		int max_writex_size;
-		int n;
+		S32 max_writex_size;
+		S32 n;
 
 		/* Calculate the maximum number of bytes that could be transferred with
 		 * a single SMB_COM_WRITE_ANDX packet...
@@ -1345,10 +1349,10 @@ smba_write (smba_file_t * f, const char *data, long len, const QUAD * const offs
 	}
 	else if ((f->server->server.capabilities & CAP_RAW_MODE) != 0)
 	{
-		int max_raw_size = f->server->server.max_raw_size;
-		int max_size_smb_com_write_raw;
+		S32 max_raw_size = f->server->server.max_raw_size;
+		S32 max_size_smb_com_write_raw;
 		QUAD position_quad = (*offset);
-		int n;
+		S32 n;
 
 		/* Try to send the maximum number of bytes with the two SMBwritebraw packets.
 		 * This is how it breaks down:
@@ -1400,7 +1404,7 @@ smba_write (smba_file_t * f, const char *data, long len, const QUAD * const offs
 	}
 	else
 	{
-		int max_size_smb_com_write, count;
+		S32 max_size_smb_com_write, count;
 		off_t position = offset->Low;
 
 		/* Calculate the maximum number of bytes that could be transferred with
@@ -1492,11 +1496,11 @@ smba_write (smba_file_t * f, const char *data, long len, const QUAD * const offs
 /*****************************************************************************/
 
 /* perform a single record-lock */
-int
-smba_lockrec (smba_file_t *f, long offset, long len, long mode, int unlocked, long timeout, int * error_ptr)
+S32
+smba_lockrec (smba_file_t *f, S32 offset, S32 len, S32 mode, S32 unlocked, S32 timeout, S32 * error_ptr)
 {
 	struct smb_lkrng *rec_lock = NULL;
-	int result;
+	S32 result;
 
 	result = make_open (f, open_need_fid, open_read_only, open_dont_truncate, error_ptr);
 	if(result < 0)
@@ -1552,10 +1556,10 @@ copy_dirent_to_stat_data(smba_stat_t * data, const struct smb_dirent * dirent)
 
 /*****************************************************************************/
 
-int
-smba_getattr (smba_file_t * f, smba_stat_t * data, int * error_ptr)
+S32
+smba_getattr (smba_file_t * f, smba_stat_t * data, S32 * error_ptr)
 {
-	int result;
+	S32 result;
 
 	result = make_open (f, open_dont_need_fid, open_read_only, open_dont_truncate, error_ptr);
 	if (result < 0)
@@ -1610,12 +1614,12 @@ smba_getattr (smba_file_t * f, smba_stat_t * data, int * error_ptr)
 
 /*****************************************************************************/
 
-int
-smba_setattr (smba_file_t * f, const smba_stat_t * st, const QUAD * const size, int * error_ptr)
+S32
+smba_setattr (smba_file_t * f, const smba_stat_t * st, const QUAD * const size, S32 * error_ptr)
 {
 	BOOL times_changed = FALSE;
-	int result = 0;
-	dword attrs;
+	S32 result = 0;
+	U32 attrs;
 
 	if (st != NULL)
 	{
@@ -1704,15 +1708,15 @@ smba_setattr (smba_file_t * f, const smba_stat_t * st, const QUAD * const size, 
 
 /*****************************************************************************/
 
-int
-smba_readdir (smba_file_t * f, int offs, int restart, void *callback_data, smba_callback_t callback, int * eof_ptr, int * error_ptr)
+S32
+smba_readdir (smba_file_t * f, S32 offs, S32 restart, PTR callback_data, smba_callback_t callback, S32 * eof_ptr, S32 * error_ptr)
 {
 	const struct smb_dirent * dirent;
-	int cache_index = 0;
-	int eof = FALSE;
-	int num_entries;
+	S32 cache_index = 0;
+	S32 eof = FALSE;
+	S32 num_entries;
 	smba_stat_t data;
-	int result;
+	S32 result;
 
 	if(eof_ptr != NULL)
 		(*eof_ptr) = FALSE;
@@ -1724,8 +1728,8 @@ smba_readdir (smba_file_t * f, int offs, int restart, void *callback_data, smba_
 	/* Get a cache for this directory unless we already have one. */
 	if (f->dircache == NULL)
 	{
-		int num_directory_caches_in_use = 0;
-		int num_directory_caches_total = 0;
+		S32 num_directory_caches_in_use = 0;
+		S32 num_directory_caches_total = 0;
 		dircache_t * dircache;
 
 		for(dircache = (dircache_t *)f->server->dircache_list.mlh_Head ;
@@ -1761,7 +1765,7 @@ smba_readdir (smba_file_t * f, int offs, int restart, void *callback_data, smba_
 	}
 	else if (restart)
 	{
-		int sid;
+		S32 sid;
 
 		D(("refilling cache for '%s'", escape_name(f->dircache->cache_for->dirent.complete_path)));
 
@@ -1870,11 +1874,11 @@ smba_readdir (smba_file_t * f, int offs, int restart, void *callback_data, smba_
 
 /*****************************************************************************/
 
-static char *
-allocate_path_name(const smba_file_t * dir, const char *name, size_t * path_name_len_ptr)
+static STR
+allocate_path_name(const smba_file_t * dir, CONST_STR name, size_t * path_name_len_ptr)
 {
 	size_t dir_len = dir->dirent.len;
-	char * path;
+	STR path;
 	size_t len;
 
 	len = strlen(name);
@@ -1896,14 +1900,14 @@ allocate_path_name(const smba_file_t * dir, const char *name, size_t * path_name
 
 /*****************************************************************************/
 
-int
-smba_create (smba_file_t * dir, const char *name, int truncate, int * error_ptr)
+S32
+smba_create (smba_file_t * dir, CONST_STR name, S32 truncate, S32 * error_ptr)
 {
 	struct smb_dirent entry;
-	int ignored_error;
-	char *path = NULL;
+	S32 ignored_error;
+	STR path = NULL;
 	size_t path_len = 0;
-	int result;
+	S32 result;
 
 	result = make_open (dir, open_dont_need_fid, open_read_only, open_dont_truncate, error_ptr);
 	if (result < 0)
@@ -1954,12 +1958,12 @@ smba_create (smba_file_t * dir, const char *name, int truncate, int * error_ptr)
 
 /*****************************************************************************/
 
-int
-smba_mkdir (smba_file_t * dir, const char *name, int * error_ptr)
+S32
+smba_mkdir (smba_file_t * dir, CONST_STR name, S32 * error_ptr)
 {
-	char *path = NULL;
+	STR path = NULL;
 	size_t path_len = 0;
-	int result;
+	S32 result;
 
 	result = make_open (dir, open_dont_need_fid, open_read_only, open_dont_truncate, error_ptr);
 	if (result < 0)
@@ -1989,10 +1993,12 @@ smba_mkdir (smba_file_t * dir, const char *name, int * error_ptr)
 /*****************************************************************************/
 
 /* Mark a file/directory as no longer valid, closing it if necessary. */
-static int
-invalidate_smba_file(smba_server_t * s, smba_file_t *f, const char *path, int * error_ptr)
+static S32
+invalidate_smba_file(smba_server_t * s, smba_file_t *f, CONST_STR path, S32 * error_ptr)
 {
-	int result = 0;
+	S32 result = 0;
+
+	(void)path;
 
 	if (f->dirent.opened)
 	{
@@ -2016,10 +2022,10 @@ invalidate_smba_file(smba_server_t * s, smba_file_t *f, const char *path, int * 
 
 /*****************************************************************************/
 
-static int
-close_path (smba_server_t * s, const char *path, int * error_ptr)
+static S32
+close_path (smba_server_t * s, CONST_STR path, S32 * error_ptr)
 {
-	int result = 0;
+	S32 result = 0;
 	smba_file_t *p;
 
 	#ifndef USE_SPLAY_TREE
@@ -2069,10 +2075,10 @@ close_path (smba_server_t * s, const char *path, int * error_ptr)
 
 /*****************************************************************************/
 
-int
-smba_remove (smba_server_t * s, const char *path, int * error_ptr)
+S32
+smba_remove (smba_server_t * s, CONST_STR path, S32 * error_ptr)
 {
-	int result;
+	S32 result;
 
 	result = close_path (s, path, error_ptr);
 	if(result < 0)
@@ -2089,10 +2095,10 @@ smba_remove (smba_server_t * s, const char *path, int * error_ptr)
 
 /*****************************************************************************/
 
-int
-smba_rmdir (smba_server_t * s, const char *path, int * error_ptr)
+S32
+smba_rmdir (smba_server_t * s, CONST_STR path, S32 * error_ptr)
 {
-	int result;
+	S32 result;
 
 	result = close_path (s, path, error_ptr);
 	if(result < 0)
@@ -2109,10 +2115,10 @@ smba_rmdir (smba_server_t * s, const char *path, int * error_ptr)
 
 /*****************************************************************************/
 
-int
-smba_rename (smba_server_t * s, const char *from, const char *to, int * error_ptr)
+S32
+smba_rename (smba_server_t * s, CONST_STR from, CONST_STR to, S32 * error_ptr)
 {
-	int result;
+	S32 result;
 
 	result = close_path (s, from, error_ptr);
 	if(result < 0)
@@ -2129,11 +2135,11 @@ smba_rename (smba_server_t * s, const char *from, const char *to, int * error_pt
 
 /*****************************************************************************/
 
-int
-smba_statfs (smba_server_t * s, long *bsize, long *blocks, long *bfree, int * error_ptr)
+S32
+smba_statfs (smba_server_t * s, S32 *bsize, S32 *blocks, S32 *bfree, S32 * error_ptr)
 {
 	struct smb_dskattr dskattr;
-	int result;
+	S32 result;
 
 	result = smb_proc_dskattr (&s->server, &dskattr, error_ptr);
 	if (result < 0)
@@ -2180,11 +2186,11 @@ smba_invalidate_all_inodes (smba_server_t * server)
 
 /*****************************************************************************/
 
-int
+S32
 smba_get_dircache_size(struct smba_server * server)
 {
 	const dircache_t * dircache = (dircache_t *)server->dircache_list.mlh_Head;
-	int result;
+	S32 result;
 
 	result = dircache->cache_size;
 
@@ -2193,14 +2199,14 @@ smba_get_dircache_size(struct smba_server * server)
 
 /*****************************************************************************/
 
-int
-smba_change_dircache_size(struct smba_server * server, int cache_size)
+S32
+smba_change_dircache_size(struct smba_server * server, S32 cache_size)
 {
 	const dircache_t * old_dircache = (dircache_t *)server->dircache_list.mlh_Head;
 	struct List new_dircache_list;
 	dircache_t * dircache;
-	int result;
-	int i;
+	S32 result;
+	S32 i;
 
 	ENTER();
 
@@ -2250,23 +2256,23 @@ smba_change_dircache_size(struct smba_server * server, int cache_size)
 
 /*****************************************************************************/
 
-static int
+static S32
 extract_service (
-	const char *	service,
-	char *			server,
+	CONST_STR	service,
+	STR			server,
 	size_t			server_size,
-	char *			tcp_service_name,
+	STR			tcp_service_name,
 	size_t			tcp_service_name_size,
-	char *			share,
+	STR			share,
 	size_t			share_size,
-	int *			error_ptr)
+	S32 *			error_ptr)
 {
-	char * share_start;
-	char * root_start;
-	char * complete_service;
-	char * service_copy = NULL;
-	char * service_name;
-	int result = -1;
+	STR share_start;
+	STR root_start;
+	STR complete_service;
+	STR service_copy = NULL;
+	STR service_name;
+	S32 result = -1;
 
 	if (strlen (service) < 4)
 	{
@@ -2323,7 +2329,7 @@ extract_service (
 	service_name = strchr(complete_service,':');
 	if(service_name != NULL)
 	{
-		int len;
+		size_t len;
 
 		/* Cut off the TCP service name, but remember where
 		 * the name starts.
@@ -2384,48 +2390,48 @@ extract_service (
 
 /*****************************************************************************/
 
-int
+S32
 smba_start(
-	const char *		service,
-	const char *		opt_workgroup,
-	const char *		opt_username,
-	const char *		opt_password,
-	const char *		opt_clientname,
-	const char *		opt_servername,
-	int					opt_cachesize,
-	int					opt_cache_tables,
-	int					opt_max_transmit,
-	int					opt_timeout,
-	int					opt_raw_smb,
-	int					opt_unicode,
-	int					opt_prefer_core_protocol,
-	int					opt_case_sensitive,
-	int					opt_session_setup_delay_unicode,
-	int					opt_write_behind,
-	int					opt_smb_request_write_threshold,
-	int					opt_smb_request_read_threshold,
-	int					opt_scatter_gather,
-	int					opt_tcp_no_delay,
-	int					opt_socket_receive_buffer_size,
-	int					opt_socket_send_buffer_size,
-	int *				error_ptr,
-	int *				smb_error_class_ptr,
-	int *				smb_error_ptr,
+	CONST_STR		service,
+	CONST_STR		opt_workgroup,
+	CONST_STR		opt_username,
+	CONST_STR		opt_password,
+	CONST_STR		opt_clientname,
+	CONST_STR		opt_servername,
+	S32					opt_cachesize,
+	S32					opt_cache_tables,
+	S32					opt_max_transmit,
+	S32					opt_timeout,
+	S32					opt_raw_smb,
+	S32					opt_unicode,
+	S32					opt_prefer_core_protocol,
+	S32					opt_case_sensitive,
+	S32					opt_session_setup_delay_unicode,
+	S32					opt_write_behind,
+	S32					opt_smb_request_write_threshold,
+	S32					opt_smb_request_read_threshold,
+	S32					opt_scatter_gather,
+	S32					opt_tcp_no_delay,
+	S32					opt_socket_receive_buffer_size,
+	S32					opt_socket_send_buffer_size,
+	S32 *				error_ptr,
+	S32 *				smb_error_class_ptr,
+	S32 *				smb_error_ptr,
 	smba_connect_parameters_t *
 						smba_connect_par,
 	smba_server_t **	smba_server_ptr)
 {
 	smba_connect_parameters_t par;
 	smba_server_t *the_server = NULL;
-	int i;
+	S32 i;
 	struct hostent *h;
-	int use_extended = 0;
+	S32 use_extended = 0;
 	char server_name[17], client_name[17]; /* Maximum length appears to be 16 characters for NetBIOS */
 	char username[64], password[64];
 	char workgroup[64]; /* Maximum length appears to be 15 characters */
 	char server[64], share[256], tcp_service_name[40];
 	struct sockaddr_in server_ip_address;
-	int result = -1;
+	S32 result = -1;
 
 	ASSERT( error_ptr != NULL );
 	ASSERT( smb_error_class_ptr != NULL );
@@ -2456,8 +2462,8 @@ smba_start(
 	server_ip_address.sin_addr.s_addr = inet_addr (server);
 	if (server_ip_address.sin_addr.s_addr == INADDR_NONE) /* name was given, not numeric */
 	{
-		char * dot;
-		int lookup_error;
+		STR dot;
+		S32 lookup_error;
 
 		D(("server name is '%s'", server));
 
@@ -2471,7 +2477,7 @@ smba_start(
 		{
 			memcpy(&server_ip_address.sin_addr,h->h_addr,h->h_length);
 		}
-		else if (strlen(server) > 16 || BroadcastNameQuery(server,"",(UBYTE *)&server_ip_address.sin_addr) != 0)
+		else if (strlen(server) > 16 || BroadcastNameQuery(server,"",(U8 *)&server_ip_address.sin_addr) != 0)
 		{
 			if(lookup_error == 0)
 				report_error("Could not look up network address of '%s' (%ld, %s).",server,errno,posix_strerror(errno));
@@ -2509,7 +2515,7 @@ smba_start(
 	{
 		char host_name[MAXHOSTNAMELEN+1];
 		char workgroup_name[16];
-		const char * name;
+		CONST_STR name;
 
 		D(("server network address is %s", server));
 
@@ -2529,7 +2535,7 @@ smba_start(
 		{
 			h_errno = 0;
 
-			h = gethostbyaddr ((char *) &server_ip_address.sin_addr.s_addr, sizeof (server_ip_address.sin_addr.s_addr), server_ip_address.sin_family);
+			h = gethostbyaddr ((STR) &server_ip_address.sin_addr.s_addr, sizeof (server_ip_address.sin_addr.s_addr), server_ip_address.sin_family);
 			if (h == NULL)
 			{
 				if(h_errno == 0)
@@ -2675,8 +2681,8 @@ smba_start(
 	{
 		if((*error_ptr) == error_check_smb_error)
 		{
-			char * smb_class_name;
-			char * smb_code_text;
+			STR smb_class_name;
+			STR smb_code_text;
 
 			smb_translate_error_class_and_code((*smb_error_class_ptr),(*smb_error_ptr),&smb_class_name,&smb_code_text);
 

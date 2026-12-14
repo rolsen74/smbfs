@@ -61,7 +61,7 @@ For new port-authored C files, follow these conventions.
 - Declare one variable per line.
 - At the start of each function or block, declare local `struct` and `enum` variables first, including pointers to those types. Leave one blank line before the remaining declarations.
 - Declare locals without initializers. After all declarations, leave one blank line before assigning initial values. Leave one more blank line between those assignments and the rest of the code. Skip groups that have no entries.
-- Use the fixed-width types in `src/smbfs_types.h` for new protocol values and byte buffers. Use the Amiga SDK types at DOS, Exec, and socket interfaces.
+- Use the fixed-width types in `src/smbfs_types.h` for SMBFS-owned values, buffers, and function declarations. Use `PTR` and `CONST_PTR` for untyped storage and `STR` and `CONST_STR` for text. Use Amiga SDK types where DOS, Exec, and socket APIs require them. Keep standard types such as `size_t`, `time_t`, and `off_t` where their semantics apply.
 - Keep comments short and explain format constraints, ownership, or unusual control flow.
 
 ```c

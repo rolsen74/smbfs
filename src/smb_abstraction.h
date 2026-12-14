@@ -25,6 +25,8 @@
 #ifndef _SMB_ABSTRACTION_H
 #define _SMB_ABSTRACTION_H 1
 
+#include "smbfs_types.h"
+
 /****************************************************************************/
 
 #include <time.h>
@@ -72,22 +74,22 @@ typedef struct smba_connect_parameters
 {
 	char	server_ipname[64];
 	char	service[64];
-	char *	server_name;
-	char *	client_name;
-	char *	username;
-	char *	password;
+	STR	server_name;
+	STR	client_name;
+	STR	username;
+	STR	password;
 } smba_connect_parameters_t;
 
 typedef struct smba_stat
 {
-	unsigned		is_dir:1;
-	unsigned		is_read_only:1;
-	unsigned		is_hidden:1;
-	unsigned		is_system:1;
-	unsigned		was_changed_since_last_archive:1;
+	U32		is_dir:1;
+	U32		is_read_only:1;
+	U32		is_hidden:1;
+	U32		is_system:1;
+	U32		was_changed_since_last_archive:1;
 
-	unsigned long	size_low;
-	unsigned long	size_high;
+	U32	size_low;
+	U32	size_high;
 
 	time_t			atime;
 	time_t			ctime;
@@ -100,33 +102,33 @@ typedef struct dircache
 {
 	struct MinNode		min_node;
 
-	int					base;
-	int					cache_used;	/* number of cache entries
+	S32					base;
+	S32					cache_used;	/* number of cache entries
 									 * currently used
 									 */
-	int					eof;		/* cache end is eof */
-	int					is_valid;	/* cache can be used */
+	S32					eof;		/* cache end is eof */
+	S32					is_valid;	/* cache can be used */
 
-	int					sid;		/* search identifier */
-	int					close_sid;	/* if cache scan is restarted without closing
+	S32					sid;		/* search identifier */
+	S32					close_sid;	/* if cache scan is restarted without closing
 									 * the directory first, this is the id to use.
 									 */
-	ULONG				resume_key;	/* for resuming directory scanning with
+	U32				resume_key;	/* for resuming directory scanning with
 									 * TRANS2_FIND_FIRST2/TRANS2_FIND_NEXT2
 									 */
-	char				search_resume_key[22];
+	U8					search_resume_key[22];
 									/* For resuming directory scanning with
 									 * SMB_COM_FIND.
 									 */
-	int					num_entries_read;
+	S32					num_entries_read;
 									/* Total number of cache entries read
 									 * over multiple cache refill operations.
 									 */
-	ULONG				created_at;	/* for invalidation */
+	U32				created_at;	/* for invalidation */
 
 	struct smba_file *	cache_for;	/* owner of this cache */
 
-	int					cache_size;	/* number of entries available
+	S32					cache_size;	/* number of entries available
 									 * for caching
 									 */
 	struct smb_dirent	cache[1];
@@ -144,13 +146,13 @@ typedef struct smba_server
 
 	#endif /* USE_SPLAY_TREE */
 
-	ULONG				num_open_files;
+	U32				num_open_files;
 
 	struct MinList		dircache_list;
-	int					dircache_list_size;
+	S32					dircache_list_size;
 
-	unsigned			supports_E:1;
-	unsigned			supports_E_known:1;
+	U32			supports_E:1;
+	U32			supports_E_known:1;
 } smba_server_t;
 
 typedef struct smba_file
@@ -167,41 +169,41 @@ typedef struct smba_file
 	struct smba_server *	server;
 
 	struct smb_dirent		dirent;
-	ULONG					attr_time;		/* time when dirent was read */
+	U32					attr_time;		/* time when dirent was read */
 	dircache_t *			dircache;		/* content cache for directories */
 
-	unsigned				is_valid:1;		/* server was down, entry removed, ... */
-	unsigned				attr_dirty:1;	/* attribute cache is dirty */
+	U32				is_valid:1;		/* server was down, entry removed, ... */
+	U32				attr_dirty:1;	/* attribute cache is dirty */
 } smba_file_t;
 
 /****************************************************************************/
 
-typedef int (*smba_callback_t) (void *callback_data, int fpos, int nextpos, const char *name, int eof, const smba_stat_t * st);
+typedef S32 (*smba_callback_t) (PTR callback_data, S32 fpos, S32 nextpos, CONST_STR name, S32 eof, const smba_stat_t * st);
 
 /****************************************************************************/
 
-int get_dircache_entries_available(const dircache_t * dircache);
+S32 get_dircache_entries_available(const dircache_t * dircache);
 struct smb_dirent * get_next_dircache_entry(dircache_t * dircache);
 struct smb_dirent * get_first_dircache_entry(dircache_t * dircache);
 void smba_disconnect(smba_server_t *server);
-int smba_open(smba_server_t *s, const char *name, int writable, int truncate_file, smba_file_t **file, int *error_ptr);
+S32 smba_open(smba_server_t *s, CONST_STR name, S32 writable, S32 truncate_file, smba_file_t **file, S32 *error_ptr);
 void smba_close(smba_server_t *s, smba_file_t *f);
-int smba_read(smba_file_t *f, char *data, long len, const QUAD *const offset, int *error_ptr);
-int smba_write(smba_file_t *f, const char *data, long len, const QUAD *const offset, int *error_ptr);
-int smba_lockrec(smba_file_t *f, long offset, long len, long mode, int unlocked, long timeout, int *error_ptr);
-int smba_getattr(smba_file_t *f, smba_stat_t *data, int *error_ptr);
-int smba_setattr(smba_file_t *f, const smba_stat_t *data, const QUAD *const size, int *error_ptr);
-int smba_readdir(smba_file_t *f, int offs, int restart, void *callback_data, smba_callback_t callback, int *eof_ptr, int *error_ptr);
-int smba_create(smba_file_t *dir, const char *name, int truncate, int *error_ptr);
-int smba_mkdir(smba_file_t *dir, const char *name, int *error_ptr);
-int smba_remove(smba_server_t *s, const char *path, int *error_ptr);
-int smba_rmdir(smba_server_t *s, const char *path, int *error_ptr);
-int smba_rename(smba_server_t *s, const char *from, const char *to, int *error_ptr);
-int smba_statfs(smba_server_t *s, long *bsize, long *blocks, long *bfree, int *error_ptr);
+S32 smba_read(smba_file_t *f, U8 *data, S32 len, const QUAD *const offset, S32 *error_ptr);
+S32 smba_write(smba_file_t *f, const U8 *data, S32 len, const QUAD *const offset, S32 *error_ptr);
+S32 smba_lockrec(smba_file_t *f, S32 offset, S32 len, S32 mode, S32 unlocked, S32 timeout, S32 *error_ptr);
+S32 smba_getattr(smba_file_t *f, smba_stat_t *data, S32 *error_ptr);
+S32 smba_setattr(smba_file_t *f, const smba_stat_t *data, const QUAD *const size, S32 *error_ptr);
+S32 smba_readdir(smba_file_t *f, S32 offs, S32 restart, PTR callback_data, smba_callback_t callback, S32 *eof_ptr, S32 *error_ptr);
+S32 smba_create(smba_file_t *dir, CONST_STR name, S32 truncate, S32 *error_ptr);
+S32 smba_mkdir(smba_file_t *dir, CONST_STR name, S32 *error_ptr);
+S32 smba_remove(smba_server_t *s, CONST_STR path, S32 *error_ptr);
+S32 smba_rmdir(smba_server_t *s, CONST_STR path, S32 *error_ptr);
+S32 smba_rename(smba_server_t *s, CONST_STR from, CONST_STR to, S32 *error_ptr);
+S32 smba_statfs(smba_server_t *s, S32 *bsize, S32 *blocks, S32 *bfree, S32 *error_ptr);
 void smba_invalidate_all_inodes(smba_server_t *server);
-int smba_start(const char *service, const char *opt_workgroup, const char *opt_username, const char *opt_password, const char *opt_clientname, const char *opt_servername, int opt_cachesize, int opt_cache_tables, int opt_max_transmit, int opt_timeout, int opt_raw_smb, int opt_unicode, int opt_prefer_core_protocol, int opt_case_sensitive, int opt_session_setup_delay_unicode, int opt_write_behind, int opt_smb_request_write_threshold, int opt_smb_request_read_threshold, int opt_scatter_gather, int opt_tcp_no_delay, int opt_socket_receive_buffer_size, int opt_socket_send_buffer_size, int *error_ptr, int *smb_error_class_ptr, int *smb_error_ptr, smba_connect_parameters_t *smba_connect_par, smba_server_t **smba_server_ptr);
-int smba_get_dircache_size(struct smba_server *server);
-int smba_change_dircache_size(struct smba_server *server, int cache_size);
+S32 smba_start(CONST_STR service, CONST_STR opt_workgroup, CONST_STR opt_username, CONST_STR opt_password, CONST_STR opt_clientname, CONST_STR opt_servername, S32 opt_cachesize, S32 opt_cache_tables, S32 opt_max_transmit, S32 opt_timeout, S32 opt_raw_smb, S32 opt_unicode, S32 opt_prefer_core_protocol, S32 opt_case_sensitive, S32 opt_session_setup_delay_unicode, S32 opt_write_behind, S32 opt_smb_request_write_threshold, S32 opt_smb_request_read_threshold, S32 opt_scatter_gather, S32 opt_tcp_no_delay, S32 opt_socket_receive_buffer_size, S32 opt_socket_send_buffer_size, S32 *error_ptr, S32 *smb_error_class_ptr, S32 *smb_error_ptr, smba_connect_parameters_t *smba_connect_par, smba_server_t **smba_server_ptr);
+S32 smba_get_dircache_size(struct smba_server *server);
+S32 smba_change_dircache_size(struct smba_server *server, S32 cache_size);
 
 /****************************************************************************/
 

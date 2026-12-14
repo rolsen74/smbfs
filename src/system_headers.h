@@ -34,6 +34,8 @@
 #ifndef _SYSTEM_HEADERS_H
 #define _SYSTEM_HEADERS_H 1
 
+#include "smbfs_types.h"
+
 /*****************************************************************************/
 
 #define __USE_INLINE__
@@ -48,16 +50,8 @@
 
 /*****************************************************************************/
 
-#define NULL ((APTR)0L)
+#define NULL ((PTR)0L)
 #include <exec/types.h>
-
-/*****************************************************************************/
-
-/* The <smb/smb.h> header file declares this, and it may be redefined
- * in the TCP/IP stack header files. We try to avoid trouble by moving
- * the type declaration out of the way...
- */
-#define byte IGNORE_THIS
 
 /*****************************************************************************/
 
@@ -174,8 +168,6 @@ typedef struct timeval smbfs_timer_value;
 #endif
 #endif
 
-#undef byte
-
 /*****************************************************************************/
 
 /* This is for use with the profiling support of the SAS/C compiler and
@@ -193,12 +185,12 @@ typedef struct timeval smbfs_timer_value;
  * macros instead of the SAS/C-supplied versions. See the
  * <sprof.h> header file how they are supposed to work.
  */
-extern int profile_nest_count;
+extern S32 profile_nest_count;
 
 #undef PROFILE_ON
 #undef PROFILE_OFF
 
-extern void kprintf(const char *fmt, ...);
+extern void kprintf(CONST_STR fmt, ...);
 
 #define PROFILE_OFF() { if(profile_nest_count++ == 0) _PROLOG(0L); }
 #define PROFILE_ON() { if(--profile_nest_count == 0) _EPILOG(0L); }

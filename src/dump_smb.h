@@ -171,46 +171,46 @@ enum SMB_FLAGS2_T
 
 struct smb_header
 {
-	unsigned char signature[4];	// Contains 0xFF, 'SMB'	[BYTE smb_idf[4]]
-	unsigned char command;		// Command code [BYTE smb_com]
-	unsigned long status;		// Error code class [BYTE smb_rcls], Reserved [BYTE smb_reh], Error code [WORD smb_err], 
-	unsigned char flags;
-	unsigned short flags2;
+	U8 signature[4];	// Contains 0xFF, 'SMB'	[BYTE smb_idf[4]]
+	U8 command;		// Command code [BYTE smb_com]
+	U32 status;		// Error code class [BYTE smb_rcls], Reserved [BYTE smb_reh], Error code [WORD smb_err],
+	U8 flags;
+	U16 flags2;
 	
 	struct
 	{
-		unsigned short pid_high;
-		unsigned short signature[4];
+		U16 pid_high;
+		U16 signature[4];
 	} extra;
 	
-	unsigned short tid;			// Tree ID # [WORD smb_tid]
-	unsigned short pid;			// Callers process id [WORD smb_pid]
-	unsigned short uid;			// User ID [WORD smb_uid]
-	unsigned short mid;			// Multiplex ID [WORD smb_mid]
+	U16 tid;			// Tree ID # [WORD smb_tid]
+	U16 pid;			// Callers process id [WORD smb_pid]
+	U16 uid;			// User ID [WORD smb_uid]
+	U16 mid;			// Multiplex ID [WORD smb_mid]
 
-	int parameter_offset;		// Number of bytes between start of SMB header and parameters
-	int num_parameter_words;	// Count of parameter words [BYTE smb_wct]
-	unsigned char * parameters;	// Variable number of parameter words [SHORT smb_wvw[..]]
+	S32 parameter_offset;		// Number of bytes between start of SMB header and parameters
+	S32 num_parameter_words;	// Count of parameter words [BYTE smb_wct]
+	const U8 *parameters;	// Variable number of parameter words [SHORT smb_wvw[..]]
 
-	int data_offset;			// Number of bytes between start of SMB header and data
-	int num_data_bytes;			// Number of data bytes following [WORD smb_bcc]
-	unsigned char * data;		// Variable number of data bytes [BYTE smb_data[..]]
+	S32 data_offset;			// Number of bytes between start of SMB header and data
+	S32 num_data_bytes;			// Number of data bytes following [WORD smb_bcc]
+	const U8 *data;		// Variable number of data bytes [BYTE smb_data[..]]
 
-	int raw_packet_size;		// Number of bytes in raw SMB packet
-	unsigned char * raw_packet;	// Points to raw SMB packet
+	S32 raw_packet_size;		// Number of bytes in raw SMB packet
+	const U8 *raw_packet;	// Points to raw SMB packet
 };
 
 /*****************************************************************************/
 
-extern void dump_netbios_header(const char *file_name,int line_number,
-	const unsigned char *netbios_session_header,
-	const unsigned char *netbios_payload,int netbios_payload_size);
+extern void dump_netbios_header(CONST_STR file_name,S32 line_number,
+	const U8 *netbios_session_header,
+	const U8 *netbios_payload,S32 netbios_payload_size);
 
-extern void dump_smb(const char *file_name,int line_number,int is_raw_data,
-	const void * packet,int length,enum smb_packet_source_t smb_packet_source,
-	int max_buffer_size);
+extern void dump_smb(CONST_STR file_name,S32 line_number,S32 is_raw_data,
+	CONST_PTR packet,S32 length,enum smb_packet_source_t smb_packet_source,
+	S32 max_buffer_size);
 
-extern void control_smb_dump(int enable,int level,const char * file_name);
+extern void control_smb_dump(S32 enable,S32 level,CONST_STR file_name);
 
 /*****************************************************************************/
 

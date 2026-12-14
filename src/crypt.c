@@ -50,26 +50,26 @@
 
 /****************************************************************************/
 
-static void permute (char *out, const char *in, const unsigned char * const p, int n);
-static void left_shift (char *d, int count, int n);
-static void concat (char *out, const char *in1, const char *in2, int l1, int l2);
-static void xor (char *out, const char *in1, const char *in2, int n);
-static void dohash (char *out, const char *in, const char *key, int forw);
-static void str_to_key (const unsigned char *str, unsigned char *key);
-static void smbhash (unsigned char *out, const unsigned char *in, const unsigned char *key, int forw);
-static void E_P16 (const unsigned char *p14, unsigned char *p16);
-static void E_P24 (const unsigned char *p21, const unsigned char *c8, unsigned char *p24);
-static int local_mbstowcs (short *dst, const unsigned char *src, int len);
-static void E_md4hash (const unsigned char *passwd, unsigned char *p16);
-static void smb_owf_encrypt (const unsigned char *passwd, const unsigned char *c8, unsigned char *p24);
-static unsigned long F (unsigned long X, unsigned long Y, unsigned long Z);
-static unsigned long G (unsigned long X, unsigned long Y, unsigned long Z);
-static unsigned long H (unsigned long X, unsigned long Y, unsigned long Z);
-static unsigned long lshift (unsigned long x, int s);
-static void mdfour64 (unsigned long *M);
-static void copy64 (unsigned long *M, const unsigned char *in);
-static void copy4 (unsigned char *out, unsigned long x);
-static void mdfour (unsigned char *out, const unsigned char *in, int n);
+static void permute (U8 *out, const U8 *in, const U8 * const p, S32 n);
+static void left_shift (U8 *d, S32 count, S32 n);
+static void concat (U8 *out, const U8 *in1, const U8 *in2, S32 l1, S32 l2);
+static void xor (U8 *out, const U8 *in1, const U8 *in2, S32 n);
+static void dohash (U8 *out, const U8 *in, const U8 *key, S32 forw);
+static void str_to_key (const U8 *str, U8 *key);
+static void smbhash (U8 *out, const U8 *in, const U8 *key, S32 forw);
+static void E_P16 (const U8 *p14, U8 *p16);
+static void E_P24 (const U8 *p21, const U8 *c8, U8 *p24);
+static S32 local_mbstowcs (S16 *dst, const U8 *src, S32 len);
+static void E_md4hash (const U8 *passwd, U8 *p16);
+static void smb_owf_encrypt (const U8 *passwd, const U8 *c8, U8 *p24);
+static U32 F (U32 X, U32 Y, U32 Z);
+static U32 G (U32 X, U32 Y, U32 Z);
+static U32 H (U32 X, U32 Y, U32 Z);
+static U32 lshift (U32 x, S32 s);
+static void mdfour64 (U32 *M);
+static void copy64 (U32 *M, const U8 *in);
+static void copy4 (U8 *out, U32 x);
+static void mdfour (U8 *out, const U8 *in, S32 n);
 
 /****************************************************************************/
 
@@ -94,7 +94,7 @@ static void mdfour (unsigned char *out, const unsigned char *in, int n);
    should confirm it for yourself (and maybe let me know if you come
    up with a different answer to the one above) */
 
-static const unsigned char perm1[56] =
+static const U8 perm1[56] =
 {
 	57, 49, 41, 33, 25, 17, 9,
 	1, 58, 50, 42, 34, 26, 18,
@@ -106,7 +106,7 @@ static const unsigned char perm1[56] =
 	21, 13, 5, 28, 20, 12, 4
 };
 
-static const unsigned char perm2[48] =
+static const U8 perm2[48] =
 {
 	14, 17, 11, 24, 1, 5,
 	3, 28, 15, 6, 21, 10,
@@ -118,7 +118,7 @@ static const unsigned char perm2[48] =
 	46, 42, 50, 36, 29, 32
 };
 
-static const unsigned char perm3[64] =
+static const U8 perm3[64] =
 {
 	58, 50, 42, 34, 26, 18, 10, 2,
 	60, 52, 44, 36, 28, 20, 12, 4,
@@ -130,7 +130,7 @@ static const unsigned char perm3[64] =
 	63, 55, 47, 39, 31, 23, 15, 7
 };
 
-static const unsigned char perm4[48] =
+static const U8 perm4[48] =
 {
 	32, 1, 2, 3, 4, 5,
 	4, 5, 6, 7, 8, 9,
@@ -142,7 +142,7 @@ static const unsigned char perm4[48] =
 	28, 29, 30, 31, 32, 1
 };
 
-static const unsigned char perm5[32] =
+static const U8 perm5[32] =
 {
 	16, 7, 20, 21,
 	29, 12, 28, 17,
@@ -154,7 +154,7 @@ static const unsigned char perm5[32] =
 	22, 11, 4, 25
 };
 
-static const unsigned char perm6[64] =
+static const U8 perm6[64] =
 {
 	40, 8, 48, 16, 56, 24, 64, 32,
 	39, 7, 47, 15, 55, 23, 63, 31,
@@ -166,7 +166,7 @@ static const unsigned char perm6[64] =
 	33, 1, 41, 9, 49, 17, 57, 25
 };
 
-static const unsigned char sc[16] =
+static const U8 sc[16] =
 {
 	1, 1, 2, 2,
 	2, 2, 2, 2,
@@ -174,7 +174,7 @@ static const unsigned char sc[16] =
 	2, 2, 2, 1
 };
 
-static const unsigned char sbox[8][4][16] =
+static const U8 sbox[8][4][16] =
 {
 	{
 		{14, 4, 13, 1, 2, 15, 11, 8, 3, 10, 6, 12, 5, 9, 0, 7},
@@ -234,19 +234,19 @@ static const unsigned char sbox[8][4][16] =
 };
 
 static void
-permute (char *out, const char *in, const unsigned char * const p, int n)
+permute (U8 *out, const U8 *in, const U8 * const p, S32 n)
 {
-	int i;
+	S32 i;
 
 	for (i = 0; i < n; i++)
 		out[i] = in[p[i] - 1];
 }
 
 static void
-left_shift (char *d, int count, int n)
+left_shift (U8 *d, S32 count, S32 n)
 {
-	char out[64];
-	int i;
+	U8 out[64];
+	S32 i;
 
 	for (i = 0; i < n; i++)
 		out[i] = d[(i + count) % n];
@@ -256,7 +256,7 @@ left_shift (char *d, int count, int n)
 }
 
 static void
-concat (char *out, const char *in1, const char *in2, int l1, int l2)
+concat (U8 *out, const U8 *in1, const U8 *in2, S32 l1, S32 l2)
 {
 	while (l1--)
 		(*out++) = (*in1++);
@@ -266,26 +266,26 @@ concat (char *out, const char *in1, const char *in2, int l1, int l2)
 }
 
 static void
-xor (char *out, const char *in1, const char *in2, int n)
+xor (U8 *out, const U8 *in1, const U8 *in2, S32 n)
 {
-	int i;
+	S32 i;
 
 	for (i = 0; i < n; i++)
 		out[i] = in1[i] ^ in2[i];
 }
 
 static void
-dohash (char *out, const char *in, const char *key, int forw)
+dohash (U8 *out, const U8 *in, const U8 *key, S32 forw)
 {
-	int i, j, k;
-	char pk1[56];
-	char c[28];
-	char d[28];
-	char cd[56];
-	char ki[16][48];
-	char pd1[64];
-	char l[32], r[32];
-	char rl[64];
+	S32 i, j, k;
+	U8 pk1[56];
+	U8 c[28];
+	U8 d[28];
+	U8 cd[56];
+	U8 ki[16][48];
+	U8 pd1[64];
+	U8 l[32], r[32];
+	U8 rl[64];
 
 	permute (pk1, key, perm1, 56);
 
@@ -314,12 +314,12 @@ dohash (char *out, const char *in, const char *key, int forw)
 
 	for (i = 0; i < 16; i++)
 	{
-		char er[48];
-		char erk[48];
-		char b[8][6];
-		char cb[32];
-		char pcb[32];
-		char r2[32];
+		U8 er[48];
+		U8 erk[48];
+		U8 b[8][6];
+		U8 cb[32];
+		U8 pcb[32];
+		U8 r2[32];
 
 		permute (er, r, perm4, 48);
 
@@ -333,7 +333,7 @@ dohash (char *out, const char *in, const char *key, int forw)
 
 		for (j = 0; j < 8; j++)
 		{
-			int m, n;
+			S32 m, n;
 
 			m = (b[j][0] << 1) | b[j][5];
 
@@ -366,9 +366,9 @@ dohash (char *out, const char *in, const char *key, int forw)
 }
 
 static void
-str_to_key (const unsigned char *str, unsigned char *key)
+str_to_key (const U8 *str, U8 *key)
 {
-	int i;
+	S32 i;
 
 	key[0] = str[0] >> 1;
 	key[1] = ((str[0] & 0x01) << 6) | (str[1] >> 2);
@@ -384,13 +384,13 @@ str_to_key (const unsigned char *str, unsigned char *key)
 }
 
 static void
-smbhash (unsigned char *out, const unsigned char *in, const unsigned char *key, int forw)
+smbhash (U8 *out, const U8 *in, const U8 *key, S32 forw)
 {
-	int i;
-	char outb[64];
-	char inb[64];
-	char keyb[64];
-	unsigned char key2[8];
+	S32 i;
+	U8 outb[64];
+	U8 inb[64];
+	U8 keyb[64];
+	U8 key2[8];
 
 	str_to_key (key, key2);
 
@@ -414,9 +414,9 @@ smbhash (unsigned char *out, const unsigned char *in, const unsigned char *key, 
 }
 
 static void
-E_P16 (const unsigned char *p14, unsigned char *p16)
+E_P16 (const U8 *p14, U8 *p16)
 {
-	const unsigned char sp8[8] =
+	const U8 sp8[8] =
 	{
 		0x4b, 0x47, 0x53, 0x21, 0x40, 0x23, 0x24, 0x25
 	};
@@ -426,7 +426,7 @@ E_P16 (const unsigned char *p14, unsigned char *p16)
 }
 
 static void
-E_P24 (const unsigned char *p21, const unsigned char *c8, unsigned char *p24)
+E_P24 (const U8 *p21, const U8 *c8, U8 *p24)
 {
 	smbhash (p24, c8, p21, 1);
 	smbhash (p24 + 8, c8, p21 + 7, 1);
@@ -439,21 +439,21 @@ E_P24 (const unsigned char *p21, const unsigned char *c8, unsigned char *p24)
    It takes a password, an 8 byte "crypt key" and puts 24 bytes of
    encrypted password into p24 */
 void
-smb_encrypt (const unsigned char *passwd, const unsigned char *c8, unsigned char *p24)
+smb_encrypt (const U8 *passwd, const U8 *c8, U8 *p24)
 {
-	unsigned char p14[15], p21[21];
-	int len;
+	U8 p14[15], p21[21];
+	S32 len;
 
 	memset (p21, '\0', sizeof(p21));
 	memset (p14, '\0', sizeof(p14));
 
-	len = strlen((const char *)passwd);
-	if(len > (int)sizeof(p14)-1)
+	len = strlen((CONST_STR)passwd);
+	if(len > (S32)sizeof(p14)-1)
 		len = sizeof(p14)-1;
 
 	memcpy (p14, passwd, len);
 
-	string_toupper ((char *) p14);
+	string_toupper ((STR) p14);
 	E_P16 (p14, p21);
 
 	smb_owf_encrypt (p21, c8, p24);
@@ -465,11 +465,11 @@ smb_encrypt (const unsigned char *passwd, const unsigned char *c8, unsigned char
    Note that regardless of processor type
    this must be in intel (little-endian)
    format. */
-static int
-local_mbstowcs (short *dst, const unsigned char *src, int len)
+static S32
+local_mbstowcs (S16 *dst, const U8 *src, S32 len)
 {
-	int i;
-	short val;
+	S32 i;
+	S16 val;
 
 	for (i = 0; i < len; i++)
 	{
@@ -486,13 +486,13 @@ local_mbstowcs (short *dst, const unsigned char *src, int len)
 
 /* Creates the MD4 Hash of the users password in NT UNICODE. */
 static void
-E_md4hash (const unsigned char *passwd, unsigned char *p16)
+E_md4hash (const U8 *passwd, U8 *p16)
 {
-	short wpwd[129];
-	int len, size;
+	S16 wpwd[129];
+	S32 len, size;
 
 	/* Password cannot be longer than 128 characters */
-	len = strlen ((char *) passwd);
+	len = strlen ((CONST_STR) passwd);
 	if (len > 128)
 		len = 128;
 
@@ -501,16 +501,16 @@ E_md4hash (const unsigned char *passwd, unsigned char *p16)
 	wpwd[len] = 0; /* Ensure string is null terminated */
 
 	/* Calculate size in bytes */
-	size = len * sizeof (short);
+	size = len * sizeof (S16);
 
-	mdfour (p16, (unsigned char *) wpwd, size);
+	mdfour (p16, (U8 *) wpwd, size);
 }
 
 /* Does the DES encryption from the NT or LM MD4 hash. */
 static void
-smb_owf_encrypt (const unsigned char *passwd, const unsigned char *c8, unsigned char *p24)
+smb_owf_encrypt (const U8 *passwd, const U8 *c8, U8 *p24)
 {
-	unsigned char p21[21];
+	U8 p21[21];
 
 	memset (p21, '\0', sizeof(p21));
 
@@ -522,9 +522,9 @@ smb_owf_encrypt (const unsigned char *passwd, const unsigned char *c8, unsigned 
 
 /* Does the NT MD4 hash then DES encryption. */
 void
-smb_nt_encrypt (const unsigned char *passwd, const unsigned char *c8, unsigned char *p24)
+smb_nt_encrypt (const U8 *passwd, const U8 *c8, U8 *p24)
 {
-	unsigned char p21[21];
+	U8 p21[21];
 
 	memset (p21, '\0', sizeof(p21));
 
@@ -534,28 +534,28 @@ smb_nt_encrypt (const unsigned char *passwd, const unsigned char *c8, unsigned c
 
 /****************************************************************************/
 
-static unsigned long A, B, C, D;
+static U32 A, B, C, D;
 
-static unsigned long
-F(unsigned long X, unsigned long Y, unsigned long Z)
+static U32
+F(U32 X, U32 Y, U32 Z)
 {
 	return (X & Y) | ((~X) & Z);
 }
 
-static unsigned long
-G(unsigned long X, unsigned long Y, unsigned long Z)
+static U32
+G(U32 X, U32 Y, U32 Z)
 {
 	return (X & Y) | (X & Z) | (Y & Z);
 }
 
-static unsigned long
-H(unsigned long X, unsigned long Y, unsigned long Z)
+static U32
+H(U32 X, U32 Y, U32 Z)
 {
 	return X ^ Y ^ Z;
 }
 
-static unsigned long
-lshift (unsigned long x, int s)
+static U32
+lshift (U32 x, S32 s)
 {
 	return (x << s) | (x >> (32 - s));
 }
@@ -566,10 +566,10 @@ lshift (unsigned long x, int s)
 
 /* this applies md4 to 64 byte chunks */
 static void
-mdfour64 (unsigned long *M)
+mdfour64 (U32 *M)
 {
-	unsigned long AA, BB, CC, DD;
-	unsigned long X[16];
+	U32 AA, BB, CC, DD;
+	U32 X[16];
 
 	memcpy(X,M,sizeof(X));
 
@@ -636,9 +636,9 @@ mdfour64 (unsigned long *M)
 }
 
 static void
-copy64 (unsigned long *M, const unsigned char *in)
+copy64 (U32 *M, const U8 *in)
 {
-	int i;
+	S32 i;
 
 	for (i = 0; i < 16; i++)
 	{
@@ -648,7 +648,7 @@ copy64 (unsigned long *M, const unsigned char *in)
 }
 
 static void
-copy4 (unsigned char *out, unsigned long x)
+copy4 (U8 *out, U32 x)
 {
 	out[0] = x & 0xFF;
 	out[1] = (x >> 8) & 0xFF;
@@ -658,11 +658,11 @@ copy4 (unsigned char *out, unsigned long x)
 
 /* produce a md4 message digest from data of length n bytes */
 static void
-mdfour (unsigned char *out, const unsigned char *in, int n)
+mdfour (U8 *out, const U8 *in, S32 n)
 {
-	unsigned char buf[128];
-	unsigned long M[16];
-	unsigned long b = n * 8;
+	U8 buf[128];
+	U32 M[16];
+	U32 b = n * 8;
 
 	A = 0x67452301;
 	B = 0xefcdab89;

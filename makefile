@@ -6,7 +6,7 @@ endif
 CC ?= ppc-amigaos-gcc
 
 CFLAGS ?= -O2 -g -Wall -Wextra
-SMBFS_CPPFLAGS = -Isrc -Isrc/include -D__NO_NET_API -DNDEBUG
+SMBFS_CPPFLAGS = -Isrc -Isrc/include -DNDEBUG
 SOURCES = main.c assert.c cp437.c cp850.c crypt.c dump_smb.c parse-smb-url.c \
           proc.c quad_math.c smb_abstraction.c sock.c splay.c
 OBJECTS = $(SOURCES:%.c=obj/%.o)
@@ -25,7 +25,7 @@ obj/%.o: src/%.c $(BUILD_RULES)
 
 exall-example: bin/exall-example
 
-bin/exall-example: src/exall-example.c $(BUILD_RULES)
+bin/exall-example: src/exall-example.c src/smbfs_types.h $(BUILD_RULES)
 	mkdir -p $(@D)
 	$(CC) -mcrt=newlib -D__USE_INLINE__ $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 

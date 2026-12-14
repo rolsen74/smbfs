@@ -30,5 +30,9 @@
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
-extern const unsigned char cp437_to_unicode[256];
-extern const unsigned char unicode_to_cp437[256];
+#include "smbfs_types.h"
+
+#include "smbfs_types.h"
+
+extern const U8 cp437_to_unicode[256];
+extern const U8 unicode_to_cp437[256];

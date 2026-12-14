@@ -97,7 +97,7 @@
 #define SMB_CMD(packet)		((packet)[8])
 #define SMB_WCT(packet)		((packet)[36])
 #define SMB_BCC(packet)		smb_bcc(packet)
-#define SMB_BUF(packet)		((packet) + 37 + SMB_WCT(packet) * sizeof(word) + sizeof(word))
+#define SMB_BUF(packet)		((packet) + 37 + SMB_WCT(packet) * sizeof(U16) + sizeof(U16))
 
 /*****************************************************************************/
 
@@ -122,8 +122,8 @@
 
 /*****************************************************************************/
 
-static void smb_printerr(int class, int num);
-static int smb_proc_reconnect (struct smb_server *server, int * error_ptr);
+static void smb_printerr(S32 class, S32 num);
+static S32 smb_proc_reconnect (struct smb_server *server, S32 * error_ptr);
 
 /*****************************************************************************/
 
@@ -132,9 +132,9 @@ static int smb_proc_reconnect (struct smb_server *server, int * error_ptr);
  */
 typedef struct
 {
-	const char *	name;
-	int				code;
-	const char *	message;
+	CONST_STR	name;
+	S32				code;
+	CONST_STR	message;
 } err_code_struct;
 
 /* Dos Error Messages */
@@ -253,8 +253,8 @@ static const err_code_struct hard_msgs[] =
 
 typedef struct
 {
-	int						code;
-	const char *			class;
+	S32						code;
+	CONST_STR			class;
 	const err_code_struct *	err_msgs;
 } err_class_struct;
 
@@ -275,7 +275,7 @@ static const err_class_struct err_classes[] =
 
 /*****************************************************************************/
 
-static time_t convert_long_date_to_time_t(const char * p);
+static time_t convert_long_date_to_time_t(const U8 *p);
 static void convert_time_t_to_long_date(time_t t, QUAD * long_date);
 
 /*****************************************************************************/
@@ -293,11 +293,11 @@ static void convert_time_t_to_long_date(time_t t, QUAD * long_date);
  * integer), the whole copying operation stops as soon as the
  * output buffer is filled.
  */
-static int
-copy_latin1_to_utf16le(byte * to,int to_size, const byte * from,int len)
+static S32
+copy_latin1_to_utf16le(U8 * to,S32 to_size, CONST_STR from,S32 len)
 {
-	int num_bytes_written = 0;
-	int i;
+	S32 num_bytes_written = 0;
+	S32 i;
 
 	/* We have to have enough room to NUL-terminate the
 	 * resulting converted string.
@@ -312,7 +312,7 @@ copy_latin1_to_utf16le(byte * to,int to_size, const byte * from,int len)
 			if(num_bytes_written + 2 > to_size)
 				break;
 
-			(*to++) = (*from++);
+			(*to++) = (U8)(*from++);
 			(*to++) = '\0';
 
 			num_bytes_written += 2;
@@ -346,12 +346,12 @@ copy_latin1_to_utf16le(byte * to,int to_size, const byte * from,int len)
  * integer), the whole copying operation stops as soon as the
  * output buffer is filled.
  */
-static int
-copy_utf16le_to_latin1(byte * to,int to_size,const byte * from,int len)
+static S32
+copy_utf16le_to_latin1(STR to,S32 to_size,const U8 * from,S32 len)
 {
-	int num_bytes_written = 0;
-	word c;
-	int i;
+	S32 num_bytes_written = 0;
+	U16 c;
+	S32 i;
 
 	/* We have to have enough room to NUL-terminate the
 	 * resulting converted string.
@@ -375,11 +375,11 @@ copy_utf16le_to_latin1(byte * to,int to_size,const byte * from,int len)
 			 * the file/directory name to be
 			 * dropped.
 			 */
-			c = ((word)from[1] << 8) | from[0];
+			c = ((U16)from[1] << 8) | from[0];
 			if(c >= 256)
 				c = 0x80;
 
-			(*to++) = c;
+			(*to++) = (char)c;
 			num_bytes_written++;
 		}
 
@@ -397,9 +397,9 @@ copy_utf16le_to_latin1(byte * to,int to_size,const byte * from,int len)
 /* Works just like strlen(), but stops as soon as it hits
  * the boundaries of the buffer which contains the string.
  */
-static size_t smb_strnlen(const char * s,size_t max_size)
+static size_t smb_strnlen(const U8 *s,size_t max_size)
 {
-	const char * start = s;
+	const U8 *start = s;
 	size_t result;
 
 	if(max_size > 0)
@@ -419,7 +419,7 @@ static size_t smb_strnlen(const char * s,size_t max_size)
 /*****************************************************************************/
 
 /* Works just like smb_strnlen(), but operates on 16-bit characters. */
-static size_t strnlen_utf16(const char * s,size_t max_size)
+static size_t strnlen_utf16(const U8 *s,size_t max_size)
 {
 	size_t result = 0;
 
@@ -444,23 +444,23 @@ static size_t strnlen_utf16(const char * s,size_t max_size)
  *  Encoding/Decoding section
  *
  *****************************************************************************/
-static INLINE byte *
-smb_encode_byte(byte * p, byte data)
+static INLINE U8 *
+smb_encode_byte(U8 * p, U8 data)
 {
 	(*p) = data;
 	return &p[1];
 }
 
-static INLINE byte *
-smb_encode_word (byte * p, word data)
+static INLINE U8 *
+smb_encode_word (U8 * p, U16 data)
 {
 	p[0] = data & 0x00ffU;
 	p[1] = (data & 0xff00U) >> 8;
 	return &p[2];
 }
 
-static INLINE byte *
-smb_encode_dword (byte * p, dword data)
+static INLINE U8 *
+smb_encode_dword (U8 * p, U32 data)
 {
 	p[0] = data & 0xffU;
 	p[1] = (data & 0xff00U) >> 8;
@@ -469,31 +469,31 @@ smb_encode_dword (byte * p, dword data)
 	return &p[4];
 }
 
-static byte *
-smb_copy_data (byte * p, const byte * data, int len)
+static U8 *
+smb_copy_data (U8 * p, CONST_PTR data, S32 len)
 {
 	memmove (p, data, len);
 	return &p[len];
 }
 
-static INLINE byte *
-smb_decode_word (const byte * p, word * data)
+static INLINE U8 *
+smb_decode_word (const U8 * p, U16 * data)
 {
-	(*data) = ((word)p[0]) | (((word)p[1]) << 8);
+	(*data) = ((U16)p[0]) | (((U16)p[1]) << 8);
 
-	return (byte *)&p[2];
+	return (U8 *)&p[2];
 }
 
-static INLINE byte *
-smb_decode_dword (const byte * p, dword * data)
+static INLINE U8 *
+smb_decode_dword (const U8 * p, U32 * data)
 {
-	(*data) = ((dword)p[0]) | (((dword)p[1]) << 8) | (((dword)p[2]) << 16) | (((dword)p[3]) << 24);
+	(*data) = ((U32)p[0]) | (((U32)p[1]) << 8) | (((U32)p[2]) << 16) | (((U32)p[3]) << 24);
 
-	return (byte *)&p[4];
+	return (U8 *)&p[4];
 }
 
-static INLINE byte *
-smb_encode_smb_length (byte * p, int len)
+static INLINE U8 *
+smb_encode_smb_length (U8 * p, S32 len)
 {
 	/* 0x00 = NetBIOS session message */
 	p[0] = 0;
@@ -513,8 +513,8 @@ smb_encode_smb_length (byte * p, int len)
 	return &p[4];
 }
 
-static byte *
-smb_encode_dialect (byte * p, const byte * name, int len)
+static U8 *
+smb_encode_dialect (U8 * p, CONST_STR name, S32 len)
 {
 	(*p++) = 2;
 
@@ -524,8 +524,8 @@ smb_encode_dialect (byte * p, const byte * name, int len)
 	return p + len + 1;
 }
 
-static byte *
-smb_encode_ascii (byte * p, const byte * name, int len)
+static U8 *
+smb_encode_ascii (U8 * p, CONST_STR name, S32 len)
 {
 	(*p++) = 4; /* A NUL-terminated string follows. */
 
@@ -536,7 +536,7 @@ smb_encode_ascii (byte * p, const byte * name, int len)
 }
 
 static void
-smb_encode_vblock (byte * p, const byte * data, int len)
+smb_encode_vblock (U8 * p, CONST_PTR data, S32 len)
 {
 	ASSERT( 0 <= len && len <= 65535 );
 
@@ -545,10 +545,10 @@ smb_encode_vblock (byte * p, const byte * data, int len)
 	memcpy (p, data, len);
 }
 
-static byte *
-smb_name_mangle (byte * p, const byte * name)
+static U8 *
+smb_name_mangle (U8 * p, CONST_STR name)
 {
-	int len, pad = 0;
+	S32 len, pad = 0;
 
 	len = strlen (name);
 
@@ -559,7 +559,7 @@ smb_name_mangle (byte * p, const byte * name)
 
 	while ((*name) != '\0')
 	{
-		(*p++) = ((*name) >> 4) + 'A';
+		(*p++) = ((U8)(*name) >> 4) + 'A';
 		(*p++) = ((*name) & 0x0F) + 'A';
 
 		name++;
@@ -580,10 +580,10 @@ smb_name_mangle (byte * p, const byte * name)
  * expressed as seconds past January 1st, 1970, local
  * time zone.
  */
-static int
-utc2local (int time_value)
+static S32
+utc2local (S32 time_value)
 {
-	int result;
+	S32 result;
 
 	if(time_value > 0)
 		result = time_value - get_time_zone_delta();
@@ -593,10 +593,10 @@ utc2local (int time_value)
 	return result;
 }
 
-static int
-local2utc (int time_value)
+static S32
+local2utc (S32 time_value)
 {
-	int result;
+	S32 result;
 
 	if(time_value > 0)
 		result = time_value + get_time_zone_delta();
@@ -607,8 +607,8 @@ local2utc (int time_value)
 }
 
 /* Convert an MS-DOS time/date pair to a UNIX date (seconds since January 1st 1970). */
-static int
-date_dos2unix (unsigned short time_value, unsigned short date)
+static S32
+date_dos2unix (U16 time_value, U16 date)
 {
 	time_t seconds;
 	time_t utc_seconds;
@@ -659,7 +659,7 @@ date_dos2unix (unsigned short time_value, unsigned short date)
 
 /* Convert linear UNIX date to a MS-DOS time/date pair. */
 static void
-date_unix2dos (int utc_seconds, unsigned short *time_value, unsigned short *date)
+date_unix2dos (S32 utc_seconds, U16 *time_value, U16 *date)
 {
 	time_t seconds;
 	struct tm tm;
@@ -704,32 +704,32 @@ date_unix2dos (int utc_seconds, unsigned short *time_value, unsigned short *date
  *  Support section.
  *
  ****************************************************************************/
-static INLINE int
-smb_len (const byte * packet)
+static INLINE S32
+smb_len (const U8 * packet)
 {
 	/* This returns the payload length stored in the NetBIOS session header. */
-	return (((int)(packet[1] & 0x1)) << 16) | (((int)packet[2]) << 8) | (packet[3]);
+	return (((S32)(packet[1] & 0x1)) << 16) | (((S32)packet[2]) << 8) | (packet[3]);
 }
 
-static INLINE word
-smb_bcc (const byte * packet)
+static INLINE U16
+smb_bcc (const U8 * packet)
 {
-	int pos = 37 + SMB_WCT (packet) * sizeof (word);
+	S32 pos = 37 + SMB_WCT (packet) * sizeof (U16);
 
-	return (word)(packet[pos] | ((word)packet[pos + 1]) << 8);
+	return (U16)(packet[pos] | ((U16)packet[pos + 1]) << 8);
 }
 
 /* smb_valid_packet: We check if packet fulfills the basic
  * requirements of a smb packet
  */
-static int
-smb_valid_packet (const byte * packet)
+static S32
+smb_valid_packet (const U8 * packet)
 {
-	int error;
+	S32 error;
 
 	if (memcmp(&packet[4],"\xffSMB",4) != SAME)
 		error = error_smb_message_signature_missing;
-	else if (smb_len(packet) < (int)(32 + 1 + SMB_WCT (packet) * sizeof(word) + sizeof(word) + SMB_BCC (packet)) )
+	else if (smb_len(packet) < (S32)(32 + 1 + SMB_WCT (packet) * sizeof(U16) + sizeof(U16) + SMB_BCC (packet)) )
 		error = error_smb_message_too_short;
 	else
 		error = 0;
@@ -740,10 +740,10 @@ smb_valid_packet (const byte * packet)
 /* smb_verify: We check if we got the answer we expected, and if we
  * got enough data. If bcc == -1, we don't care.
  */
-static int
-smb_verify (const byte * packet, int command, int wct, int bcc)
+static S32
+smb_verify (const U8 * packet, S32 command, S32 wct, S32 bcc)
 {
-	int error;
+	S32 error;
 
 	if (SMB_CMD (packet) != command)
 		error = error_smb_message_invalid_command;
@@ -758,11 +758,11 @@ smb_verify (const byte * packet, int command, int wct, int bcc)
 }
 
 void
-smb_translate_error_class_and_code(int errcls,int error,char ** class_ptr,char ** code_ptr)
+smb_translate_error_class_and_code(S32 errcls,S32 error,STR * class_ptr,STR * code_ptr)
 {
 	const err_class_struct * err_class = NULL;
 	const err_code_struct * err_code = NULL;
-	int i;
+	S32 i;
 
 	for (i = 0; err_classes[i].class; i++)
 	{
@@ -773,7 +773,7 @@ smb_translate_error_class_and_code(int errcls,int error,char ** class_ptr,char *
 			if(err_class->err_msgs != NULL)
 			{
 				const err_code_struct * err = err_class->err_msgs;
-				int j;
+				S32 j;
 
 				for (j = 0; err[j].name; j++)
 				{
@@ -791,8 +791,8 @@ smb_translate_error_class_and_code(int errcls,int error,char ** class_ptr,char *
 
 	if(err_class != NULL && err_code != NULL)
 	{
-		(*class_ptr)	= (char *)err_class->class;
-		(*code_ptr)		= (char *)err_code->message;
+		(*class_ptr)	= (STR)err_class->class;
+		(*code_ptr)		= (STR)err_code->message;
 	}
 	else
 	{
@@ -801,14 +801,14 @@ smb_translate_error_class_and_code(int errcls,int error,char ** class_ptr,char *
 	}
 }
 
-int
-smb_errno (int errcls, int error)
+S32
+smb_errno (S32 errcls, S32 error)
 {
-	int result,i;
+	S32 result,i;
 
 	if (errcls == ERRDOS)
 	{
-		static const int map[][2] =
+		static const S32 map[][2] =
 		{
 			{ ERRbadfunc,		EINVAL },
 			{ ERRbadfile,		ENOENT },
@@ -848,7 +848,7 @@ smb_errno (int errcls, int error)
 	}
 	else if (errcls == ERRSRV)
 	{
-		static const int map[][2] =
+		static const S32 map[][2] =
 		{
 			{ ERRerror,		ENFILE },
 			{ ERRbadpw,		EINVAL },
@@ -870,7 +870,7 @@ smb_errno (int errcls, int error)
 	}
 	else if (errcls == ERRHRD)
 	{
-		static const int map[][2] =
+		static const S32 map[][2] =
 		{
 			{ ERRnowrite,	EROFS },
 			{ ERRbadunit,	ENODEV },
@@ -908,7 +908,7 @@ smb_errno (int errcls, int error)
 	{
 		const err_class_struct * err_class = NULL;
 		const err_code_struct * err_code = NULL;
-		int i;
+		S32 i;
 
 		for (i = 0; err_classes[i].class; i++)
 		{
@@ -919,7 +919,7 @@ smb_errno (int errcls, int error)
 				if(err_class->err_msgs != NULL)
 				{
 					const err_code_struct * err = err_class->err_msgs;
-					int j;
+					S32 j;
 
 					for (j = 0; err[j].name; j++)
 					{
@@ -963,13 +963,13 @@ print_char (char c)
 }
 
 static void
-smb_dump_packet (const byte * packet)
+smb_dump_packet (const U8 * packet)
 {
-	int i, j, len;
-	int errcls, error;
+	S32 i, j, len;
+	S32 errcls, error;
 
-	errcls = (int) packet[9];
-	error = (int) (int) (packet[11] | ((int)packet[12]) << 8);
+	errcls = (S32) packet[9];
+	error = (S32) (S32) (packet[11] | ((S32)packet[12]) << 8);
 
 	D(("smb_len = %ld valid = %ld", smb_len (packet), smb_valid_packet (packet)));
 	D(("smb_cmd = %ld smb_wct = %ld smb_bcc = %ld", packet[8], SMB_WCT (packet), SMB_BCC (packet)));
@@ -1013,19 +1013,19 @@ smb_dump_packet (const byte * packet)
 /* smb_request_ok: We do the request and check the answer
  * completely. Returns 0 for success and -1 for failure.
  */
-static int
+static S32
 smb_request_ok_with_payload (
 	struct smb_server *	server,
-	int					command,
-	int					wct,
-	int					bcc,
-	void *				input_payload,
-	const void *		output_payload,
-	int					payload_size,
-	int *				error_ptr)
+	S32					command,
+	S32					wct,
+	S32					bcc,
+	PTR				input_payload,
+	CONST_PTR		output_payload,
+	S32					payload_size,
+	S32 *				error_ptr)
 {
-	int result;
-	int error;
+	S32 result;
+	S32 error;
 
 	server->rcls = 0;
 	server->err = 0;
@@ -1084,8 +1084,8 @@ smb_request_ok_with_payload (
 /* Same thing as smb_request_ok(), but without this payload
  * business...
  */
-static int
-smb_request_ok (struct smb_server *s, int command, int wct, int bcc, int * error_ptr)
+static S32
+smb_request_ok (struct smb_server *s, S32 command, S32 wct, S32 bcc, S32 * error_ptr)
 {
 	return(smb_request_ok_with_payload (s, command, wct, bcc, NULL, NULL, 0, error_ptr));
 }
@@ -1093,16 +1093,16 @@ smb_request_ok (struct smb_server *s, int command, int wct, int bcc, int * error
 /* Try to reopen a file after the server has dropped the connection, or
  * was disconnected.
  */
-static int
-reopen_entry(struct smb_server *server, struct smb_dirent *entry,int * error_ptr)
+static S32
+reopen_entry(struct smb_server *server, struct smb_dirent *entry,S32 * error_ptr)
 {
-	int result;
+	S32 result;
 
 	ASSERT( server != NULL && entry != NULL );
 
 	if(!entry->opened)
 	{
-		int ignored_error;
+		S32 ignored_error;
 
 		D(("trying to reopen file '%s'", escape_name(entry->complete_path)));
 
@@ -1122,11 +1122,11 @@ reopen_entry(struct smb_server *server, struct smb_dirent *entry,int * error_ptr
  * the error was indicated for another reason, so a retry would not be
  * of any use.
  */
-static int
+static S32
 smb_retry (struct smb_server *server)
 {
-	int success = FALSE;
-	int ignored_error;
+	S32 success = FALSE;
+	S32 ignored_error;
 
 	if (server->state == CONN_VALID)
 		goto out;
@@ -1159,8 +1159,8 @@ smb_retry (struct smb_server *server)
  * Returns a pointer to the SMB_Data part of the packet, which
  * is exactly bcc bytes in size.
  */
-static byte *
-smb_setup_header (struct smb_server *server, byte command, int wct, int bcc)
+static U8 *
+smb_setup_header (struct smb_server *server, U8 command, S32 wct, S32 bcc)
 {
 	/* The SMB frame size comes together as follows:
 	 *
@@ -1170,16 +1170,16 @@ smb_setup_header (struct smb_server *server, byte command, int wct, int bcc)
 	 *  1 word (2 bytes) for the number of bytes to transmit (payload)
 	 *  x bytes to transmit (payload)
 	 */
-	const int smb_frame_size = 32 + 1 + wct * sizeof (word) + sizeof (word) + bcc;
-	byte *p = server->transmit_buffer;
-	byte *buf = server->transmit_buffer;
+	const S32 smb_frame_size = 32 + 1 + wct * sizeof (U16) + sizeof (U16) + bcc;
+	U8 *p = server->transmit_buffer;
+	U8 *buf = server->transmit_buffer;
 
 	ASSERT( wct >= 0 );
 	ASSERT( bcc >= 0 );
 
-	ASSERT( smb_frame_size <= (int)server->transmit_buffer_allocation_size );
+	ASSERT( smb_frame_size <= (S32)server->transmit_buffer_allocation_size );
 
-	if(smb_frame_size > (int)server->transmit_buffer_allocation_size)
+	if(smb_frame_size > (S32)server->transmit_buffer_allocation_size)
 		D(("Danger: total packet size (%ld) > transmit buffer allocation (%ld)!", smb_frame_size, server->transmit_buffer_allocation_size));
 
 	/* This sets up the NetBIOS session header. 'smb_frame_size'
@@ -1213,27 +1213,27 @@ smb_setup_header (struct smb_server *server, byte command, int wct, int bcc)
 	}
 
 	(*p++) = wct;
-	p += wct * sizeof(word);
+	p += wct * sizeof(U16);
 
 	WSET (p, 0, bcc);
 
 	D(("total packet size=%ld, max receive size=%ld, packet buffer size=%ld",
-		p + sizeof(word) + bcc - server->transmit_buffer,
+		p + sizeof(U16) + bcc - server->transmit_buffer,
 		server->max_recv,
 		server->transmit_buffer_allocation_size
 	));
 
-	return p + sizeof(word);
+	return p + sizeof(U16);
 }
 
 /* Returns how much room is still left in the transmission
  * buffer, just judging by the number of parameters and
  * the payload size.
  */
-int
-smb_payload_size(const struct smb_server *server, int wct, int bcc)
+S32
+smb_payload_size(const struct smb_server *server, S32 wct, S32 bcc)
 {
-	return(server->transmit_buffer_size - (int)(32 + 1 + wct * sizeof(word) + sizeof(word) + bcc));
+	return(server->transmit_buffer_size - (S32)(32 + 1 + wct * sizeof(U16) + sizeof(U16) + bcc));
 }
 
 /*****************************************************************************
@@ -1242,20 +1242,20 @@ smb_payload_size(const struct smb_server *server, int wct, int bcc)
  *
  ****************************************************************************/
 
-int
+S32
 smb_proc_open (
 	struct smb_server *server,
-	const char *pathname,
-	int len,
-	int writable,
-	int truncate_file,
+	CONST_STR pathname,
+	S32 len,
+	S32 writable,
+	S32 truncate_file,
 	struct smb_dirent *entry,
-	int * error_ptr)
+	S32 * error_ptr)
 {
-	int result = 0;
-	char *p;
-	char *buf = server->transmit_buffer;
-	int retry_read_only;
+	S32 result = 0;
+	U8 *p;
+	U8 *buf = server->transmit_buffer;
+	S32 retry_read_only;
 
 	ENTER();
 
@@ -1286,17 +1286,17 @@ smb_proc_open (
 
 	if (!server->prefer_core_protocol && server->protocol >= PROTOCOL_NT1)
 	{
-		dword desired_access;
-		dword share_access;
-		dword create_disposition;
-		dword create_options;
-		dword ext_file_attributes;
-		dword end_of_file_low;
-		dword end_of_file_high;
-		char *params;
-		char *data;
-		int pathname_size;
-		int pathname_pad;
+		U32 desired_access;
+		U32 share_access;
+		U32 create_disposition;
+		U32 create_options;
+		U32 ext_file_attributes;
+		U32 end_of_file_low;
+		U32 end_of_file_high;
+		U8 *params;
+		U8 *data;
+		S32 pathname_size;
+		S32 pathname_pad;
 
 		SHOWMSG("we'll try SMB_COM_NT_CREATE_ANDX");
 
@@ -1397,7 +1397,7 @@ smb_proc_open (
 			result = smb_request_ok(server, SMBntcreateX, 34, 0, error_ptr);
 			if (result < 0)
 			{
-				int access_error;
+				S32 access_error;
 
 				SHOWMSG("that didn't work; retrying");
 
@@ -1438,24 +1438,24 @@ smb_proc_open (
 
 		params = smb_decode_word(params, &entry->fileid);
 
-		params += sizeof(dword); /* CreateDisposition */
+		params += sizeof(U32); /* CreateDisposition */
 
 		entry->ctime = convert_long_date_to_time_t(params);
-		params += 2 * sizeof(dword); /* CreateTime */
+		params += 2 * sizeof(U32); /* CreateTime */
 
 		entry->atime = convert_long_date_to_time_t(params);
-		params += 2 * sizeof(dword); /* LastAccessTime */
+		params += 2 * sizeof(U32); /* LastAccessTime */
 
 		entry->wtime = convert_long_date_to_time_t(params);
-		params += 2 * sizeof(dword); /* LastWriteTime */
+		params += 2 * sizeof(U32); /* LastWriteTime */
 
 		entry->mtime = convert_long_date_to_time_t(params);
-		params += 2 * sizeof(dword); /* LastChangeTime */
+		params += 2 * sizeof(U32); /* LastChangeTime */
 
 		params = smb_decode_dword(params, &ext_file_attributes);
 		entry->attr = ext_file_attributes;
 
-		params += 2 * sizeof(dword); /* AllocationSize */
+		params += 2 * sizeof(U32); /* AllocationSize */
 
 		params = smb_decode_dword(params, &end_of_file_low);
 		(void) smb_decode_dword(params, &end_of_file_high);
@@ -1465,8 +1465,8 @@ smb_proc_open (
 	}
 	else
 	{
-		word access_and_share_modes;
-		int path_size;
+		U16 access_and_share_modes;
+		S32 path_size;
 
 		if(server->unicode_enabled)
 			path_size = 1 + 2 * (len+1);
@@ -1501,7 +1501,7 @@ smb_proc_open (
 			result = smb_request_ok (server, SMBopen, 7, 0, error_ptr);
 			if (result < 0)
 			{
-				int access_error;
+				S32 access_error;
 
 				SHOWMSG("that didn't work; retrying");
 
@@ -1588,14 +1588,14 @@ smb_proc_open (
 /* smb_proc_close: in finfo->mtime we can send a modification time to
  * the server
  */
-int
-smb_proc_close (struct smb_server *server, word fileid, dword wtime, int * error_ptr)
+S32
+smb_proc_close (struct smb_server *server, U16 fileid, U32 wtime, S32 * error_ptr)
 {
-	char *buf = server->transmit_buffer;
-	int result;
+	U8 *buf = server->transmit_buffer;
+	S32 result;
 
 	/* Note: wtime is UTIME, and should be the server's local time. */
-	if(wtime != 0 && wtime != (dword)-1)
+	if(wtime != 0 && wtime != (U32)-1)
 		wtime = utc2local(wtime);
 
 	smb_setup_header (server, SMBclose, 3, 0);
@@ -1610,17 +1610,17 @@ smb_proc_close (struct smb_server *server, word fileid, dword wtime, int * error
 /* In smb_proc_read and smb_proc_write we retry, but we update
  * the file-id to be valid again after a reconnection.
  */
-int
+S32
 smb_proc_read (
 	struct smb_server *server,
 	struct smb_dirent *finfo,
 	off_t offset,
-	long count,
-	char *data,
-	int * error_ptr)
+	S32 count,
+	U8 *data,
+	S32 * error_ptr)
 {
-	char *buf = server->transmit_buffer;
-	int result;
+	U8 *buf = server->transmit_buffer;
+	S32 result;
 
 	ASSERT( count <= 65535 );
 
@@ -1666,17 +1666,17 @@ smb_proc_read (
  * indicates an error, which has to be investigated by a normal read
  * call.
  */
-int
+S32
 smb_proc_read_raw (
 	struct smb_server *server,
 	struct smb_dirent *finfo,
 	const QUAD * const offset_quad,
-	long count,
-	char * data,
-	int * error_ptr)
+	S32 count,
+	U8 *data,
+	S32 * error_ptr)
 {
-	char *buf = server->transmit_buffer;
-	int result;
+	U8 *buf = server->transmit_buffer;
+	S32 result;
 
 	ASSERT( count <= 65535 );
 
@@ -1707,18 +1707,18 @@ smb_proc_read_raw (
 	return result;
 }
 
-int
+S32
 smb_proc_write (
 	struct smb_server *server,
 	struct smb_dirent *finfo,
 	off_t offset,
-	long count,
-	const char *data,
-	int * error_ptr)
+	S32 count,
+	const U8 *data,
+	S32 * error_ptr)
 {
-	int result;
-	char *buf = server->transmit_buffer;
-	byte *p;
+	S32 result;
+	U8 *buf = server->transmit_buffer;
+	U8 *p;
 
 	ASSERT( count <= 65535 );
 
@@ -1752,21 +1752,21 @@ smb_proc_write (
 	return result;
 }
 
-int
+S32
 smb_proc_write_raw (
 	struct smb_server *server,
 	struct smb_dirent *finfo,
 	const QUAD * const offset_quad,
-	long count,
-	const char *data,
-	int * error_ptr)
+	S32 count,
+	const U8 *data,
+	S32 * error_ptr)
 {
-	char *buf = server->transmit_buffer;
-	int num_bytes_written = 0;
-	int result;
-	long max_len;
-	long len;
-	byte *p;
+	U8 *buf = server->transmit_buffer;
+	S32 num_bytes_written = 0;
+	S32 result;
+	S32 max_len;
+	S32 len;
+	U8 *p;
 
 	ASSERT( count <= 65535 );
 
@@ -1897,7 +1897,7 @@ smb_proc_write_raw (
 		}
 		else
 		{
-			int error;
+			S32 error;
 
 			/* We have to do the checks of smb_request_ok here as well */
 			if ((error = smb_valid_packet (server->transmit_buffer)) != 0)
@@ -1934,18 +1934,18 @@ smb_proc_write_raw (
 	return result;
 }
 
-int
+S32
 smb_proc_writex (
 	struct smb_server *server,
 	struct smb_dirent *finfo,
 	const QUAD * const offset_quad,
-	long count,
-	const char *data,
-	int * error_ptr)
+	S32 count,
+	const U8 *data,
+	S32 * error_ptr)
 {
-	char *buf = server->transmit_buffer;
-	int result;
-	byte *p;
+	U8 *buf = server->transmit_buffer;
+	S32 result;
+	U8 *p;
 
 	ASSERT( count <= 65535 );
 
@@ -1995,7 +1995,7 @@ smb_proc_writex (
 	}
 	else
 	{
-		word available;
+		U16 available;
 
 		p = SMB_VWV (server->transmit_buffer);
 		smb_decode_word (p + 4, &available);
@@ -2008,18 +2008,18 @@ smb_proc_writex (
 	return result;
 }
 
-int
+S32
 smb_proc_readx (
 	struct smb_server *server,
 	struct smb_dirent *finfo,
 	const QUAD * const offset_quad,
-	long count,
-	char *data,
-	int * error_ptr)
+	S32 count,
+	U8 *data,
+	S32 * error_ptr)
 {
-	char *buf = server->transmit_buffer;
-	int result;
-	byte *p;
+	U8 *buf = server->transmit_buffer;
+	S32 result;
+	U8 *p;
 
 	ASSERT( count <= 65535 );
 
@@ -2060,7 +2060,7 @@ smb_proc_readx (
 	}
 	else
 	{
-		word data_length;
+		U16 data_length;
 
 		p = SMB_VWV (server->transmit_buffer);
 		smb_decode_word (p + 10, &data_length);
@@ -2074,22 +2074,22 @@ smb_proc_readx (
 }
 
 /* smb_proc_lockingX: We don't chain any further packets to the initial one */
-int
+S32
 smb_proc_lockingX (
 	struct smb_server *server,
 	struct smb_dirent *finfo,
 	const struct smb_lkrng *locks,
-	int num_entries,
-	int mode,
-	long timeout,
-	int * error_ptr)
+	S32 num_entries,
+	S32 mode,
+	S32 timeout,
+	S32 * error_ptr)
 {
-	int result;
-	int num_locks, num_unlocks;
-	char *buf = server->transmit_buffer;
-	char *data;
+	S32 result;
+	S32 num_locks, num_unlocks;
+	U8 *buf = server->transmit_buffer;
+	U8 *data;
 	const struct smb_lkrng *p;
-	int i;
+	S32 i;
 
 	num_locks = num_unlocks = 0;
 
@@ -2135,14 +2135,14 @@ smb_proc_lockingX (
 }
 
 /* smb_proc_do_create: We expect entry->attry and entry->ctime to be set. */
-int
-smb_proc_create (struct smb_server *server, const char *path, int len, struct smb_dirent *entry, int * error_ptr)
+S32
+smb_proc_create (struct smb_server *server, CONST_STR path, S32 len, struct smb_dirent *entry, S32 * error_ptr)
 {
-	dword local_time;
-	int result;
-	char *p;
-	char *buf = server->transmit_buffer;
-	int path_size;
+	U32 local_time;
+	S32 result;
+	U8 *p;
+	U8 *buf = server->transmit_buffer;
+	S32 path_size;
 
 	local_time = utc2local(entry->ctime); /* Note: this is UTIME, and should be the server's local time. */
 
@@ -2213,19 +2213,19 @@ smb_proc_create (struct smb_server *server, const char *path, int len, struct sm
 	return result;
 }
 
-int
+S32
 smb_proc_mv (
 	struct smb_server *server,
-	const char *old_path,
-	const int old_path_len,
-	const char *new_path,
-	const int new_path_len,
-	int * error_ptr)
+	CONST_STR old_path,
+	const S32 old_path_len,
+	CONST_STR new_path,
+	const S32 new_path_len,
+	S32 * error_ptr)
 {
-	char *p;
-	char *buf = server->transmit_buffer;
-	int size;
-	int result;
+	U8 *p;
+	U8 *buf = server->transmit_buffer;
+	S32 size;
+	S32 result;
 
 	if(server->unicode_enabled)
 		size = 2 + 1 + 2 * (old_path_len+1) + 2 * (new_path_len+1);
@@ -2266,12 +2266,12 @@ smb_proc_mv (
 	return result;
 }
 
-int
-smb_proc_mkdir (struct smb_server *server, const char *path, const int len, int * error_ptr)
+S32
+smb_proc_mkdir (struct smb_server *server, CONST_STR path, const S32 len, S32 * error_ptr)
 {
-	int path_size;
-	int result;
-	char *p;
+	S32 path_size;
+	S32 result;
+	U8 *p;
 
 	if(server->unicode_enabled)
 		path_size = 2 * (len + 1);
@@ -2301,17 +2301,15 @@ smb_proc_mkdir (struct smb_server *server, const char *path, const int len, int 
 			goto retry;
 	}
 
- out:
-
 	return result;
 }
 
-int
-smb_proc_rmdir (struct smb_server *server, const char *path, const int len, int * error_ptr)
+S32
+smb_proc_rmdir (struct smb_server *server, CONST_STR path, const S32 len, S32 * error_ptr)
 {
-	int path_size;
-	int result;
-	char *p;
+	S32 path_size;
+	S32 result;
+	U8 *p;
 
 	if(server->unicode_enabled)
 		path_size = 2 * (len + 1);
@@ -2344,13 +2342,13 @@ smb_proc_rmdir (struct smb_server *server, const char *path, const int len, int 
 	return result;
 }
 
-int
-smb_proc_unlink (struct smb_server *server, const char *path, const int len, int * error_ptr)
+S32
+smb_proc_unlink (struct smb_server *server, CONST_STR path, const S32 len, S32 * error_ptr)
 {
-	int path_size;
-	char *p;
-	char *buf = server->transmit_buffer;
-	int result;
+	S32 path_size;
+	U8 *p;
+	U8 *buf = server->transmit_buffer;
+	S32 result;
 
 	if(server->unicode_enabled)
 		path_size = 2 * (len + 1);
@@ -2391,12 +2389,12 @@ smb_proc_unlink (struct smb_server *server, const char *path, const int len, int
 /* This does not really truncate the file, making it shorter. It just
  * writes "enough" data to the file to make it as large as requested.
  */
-int
-smb_proc_trunc (struct smb_server *server, struct smb_dirent *entry, dword length, int * error_ptr)
+S32
+smb_proc_trunc (struct smb_server *server, struct smb_dirent *entry, U32 length, S32 * error_ptr)
 {
-	char *p;
-	char *buf = server->transmit_buffer;
-	int result;
+	U8 *p;
+	U8 *buf = server->transmit_buffer;
+	S32 result;
 
 	ASSERT( smb_payload_size(server, 5, 3) >= 0 );
 
@@ -2428,10 +2426,10 @@ smb_proc_trunc (struct smb_server *server, struct smb_dirent *entry, dword lengt
 }
 
 static void
-smb_decode_short_dirent (dircache_t * dircache, const char *p, struct smb_dirent *entry)
+smb_decode_short_dirent (dircache_t * dircache, const U8 *p, struct smb_dirent *entry)
 {
-	int name_len;
-	int i;
+	S32 name_len;
+	S32 i;
 
 	ASSERT( sizeof(dircache->search_resume_key) >= SMB_RESUME_KEY_SIZE );
 	memcpy(dircache->search_resume_key, p, SMB_RESUME_KEY_SIZE);
@@ -2465,7 +2463,7 @@ smb_decode_short_dirent (dircache_t * dircache, const char *p, struct smb_dirent
 	while(name_len > 0 && p[name_len-1] == ' ')
 		name_len--;
 
-	ASSERT( name_len < entry->complete_path_size );
+	ASSERT( (size_t)name_len < entry->complete_path_size );
 
 	memcpy (entry->complete_path, p, name_len);
 
@@ -2493,31 +2491,31 @@ smb_decode_short_dirent (dircache_t * dircache, const char *p, struct smb_dirent
 /* This routine is used to read in directory entries from the network.
  * Note that it is for short directory name seeks, i.e.: protocol < PROTOCOL_LANMAN2
  */
-static int
+static S32
 smb_proc_readdir_short (
 	struct smb_server *server,
-	const char *path,
+	CONST_STR path,
 	dircache_t * dircache,
-	int * end_of_search_ptr,
-	int * error_ptr)
+	S32 * end_of_search_ptr,
+	S32 * error_ptr)
 {
-	char *p;
-	char *buf;
-	int result = -1;
-	int i;
-	int is_first, total_count;
+	U8 *p;
+	U8 *buf;
+	S32 result = -1;
+	S32 i;
+	S32 is_first, total_count;
 	struct smb_dirent * entry;
-	word bcc;
-	word count;
-	word datalength;
-	char resume_key[SMB_RESUME_KEY_SIZE];
+	U16 bcc;
+	U16 count;
+	U16 datalength;
+	U8 resume_key[SMB_RESUME_KEY_SIZE];
 
-	int entries_asked;
-	int path_len = strlen (path);
-	int mask_len;
-	int mask_size;
-	char * mask;
-	int end_of_search = 0;
+	S32 entries_asked;
+	S32 path_len = strlen (path);
+	S32 mask_len;
+	S32 mask_size;
+	STR mask;
+	S32 end_of_search = 0;
 
 	mask = malloc(path_len + 4 + 1);
 	if (mask == NULL)
@@ -2593,7 +2591,7 @@ smb_proc_readdir_short (
 		}
 		else
 		{
-			int size;
+			S32 size;
 
 			SHOWMSG("reading next directory entries");
 
@@ -2744,11 +2742,11 @@ smb_proc_readdir_short (
  * calculation using integer operations only.
  */
 static time_t
-convert_long_date_to_time_t(const char * p)
+convert_long_date_to_time_t(const U8 *p)
 {
 	QUAD adjust;
 	QUAD long_date;
-	ULONG underflow;
+	U32 underflow;
 	time_t result;
 
 	/* Extract the 64-bit time value. */
@@ -2812,15 +2810,15 @@ convert_time_t_to_long_date(time_t t, QUAD * long_date)
 /*****************************************************************************/
 
 /* interpret a long filename structure */
-static int
+static S32
 smb_decode_long_dirent (
 	const struct smb_server *server,
-	const char *p,
+	const U8 *p,
 	struct smb_dirent *finfo,
-	int level,
-	int * entry_length_ptr)
+	S32 level,
+	S32 * entry_length_ptr)
 {
-	int success = TRUE;
+	S32 success = TRUE;
 
 	ENTER();
 
@@ -2836,9 +2834,9 @@ smb_decode_long_dirent (
 
 			if (finfo != NULL)
 			{
-				const char * name;
-				int name_size;
-				int name_len;
+				const U8 *name;
+				S32 name_size;
+				S32 name_len;
 
 				name = &p[27];
 				name_size = BVAL (p, 26);
@@ -2856,9 +2854,9 @@ smb_decode_long_dirent (
 				SHOWVALUE(name_len);
 
 				/* Skip directory entries whose names we cannot store. */
-				if(name_len >= (int)finfo->complete_path_size)
+				if(name_len >= (S32)finfo->complete_path_size)
 				{
-					D(("name length >= %lu (skipping it)", (unsigned long)finfo->complete_path_size));
+					D(("name length >= %lu (skipping it)", (U32)finfo->complete_path_size));
 
 					success = FALSE;
 					break;
@@ -2920,9 +2918,9 @@ smb_decode_long_dirent (
 
 			if (finfo != NULL)
 			{
-				dword size_low,size_high;
-				int name_size;
-				int name_len;
+				U32 size_low,size_high;
+				S32 name_size;
+				S32 name_len;
 
 				p += 4; /* next entry offset */
 
@@ -2990,9 +2988,9 @@ smb_decode_long_dirent (
 				SHOWVALUE(name_len);
 
 				/* Skip directory entries whose names we cannot store. */
-				if(name_len >= (int)finfo->complete_path_size)
+				if(name_len >= (S32)finfo->complete_path_size)
 				{
-					D(("name length >= %lu (skipping it)", (unsigned long)finfo->complete_path_size));
+					D(("name length >= %lu (skipping it)", (U32)finfo->complete_path_size));
 
 					success = FALSE;
 					break;
@@ -3053,47 +3051,47 @@ smb_decode_long_dirent (
 	return(success);
 }
 
-static int
+static S32
 smb_proc_readdir_long (
 	struct smb_server *server,
-	const char *path,
+	CONST_STR path,
 	dircache_t * dircache,
-	int * end_of_search_ptr,
-	int * error_ptr)
+	S32 * end_of_search_ptr,
+	S32 * error_ptr)
 {
-	int max_matches;
+	S32 max_matches;
 
-	int info_level = server->protocol < PROTOCOL_NT1 ? SMB_INFO_STANDARD : SMB_FILE_BOTH_DIRECTORY_INFO;
+	S32 info_level = server->protocol < PROTOCOL_NT1 ? SMB_INFO_STANDARD : SMB_FILE_BOTH_DIRECTORY_INFO;
 
-	char *p;
-	int i;
-	int is_first;
-	int total_count = 0;
+	U8 *p;
+	S32 i;
+	S32 is_first;
+	S32 total_count = 0;
 
-	char *resp_data = NULL;
-	char *resp_param = NULL;
-	int resp_data_len = 0;
-	int resp_param_len = 0;
+	U8 *resp_data = NULL;
+	U8 *resp_param = NULL;
+	S32 resp_data_len = 0;
+	S32 resp_param_len = 0;
 
-	int attribute = SMB_FILE_ATTRIBUTE_SYSTEM | SMB_FILE_ATTRIBUTE_HIDDEN | SMB_FILE_ATTRIBUTE_DIRECTORY;
-	int result = 0;
+	S32 attribute = SMB_FILE_ATTRIBUTE_SYSTEM | SMB_FILE_ATTRIBUTE_HIDDEN | SMB_FILE_ATTRIBUTE_DIRECTORY;
+	S32 result = 0;
 
-	int ff_searchcount;
-	int ff_end_of_search = 0;
-	int ff_dir_handle = -1;
-	int ff_resume_key = 0;
-	int loop_count = 0;
+	S32 ff_searchcount;
+	S32 ff_end_of_search = 0;
+	S32 ff_dir_handle = -1;
+	S32 ff_resume_key = 0;
+	S32 loop_count = 0;
 
-	unsigned char *outbuf = server->transmit_buffer;
+	U8 *outbuf = server->transmit_buffer;
 
 	struct smb_dirent * entry;
 
-	const int path_len = strlen(path);
-	const int pattern_len = path_len + 2;
-	const int pattern_size = (server->unicode_enabled) ? 2 * (pattern_len + 1) : pattern_len + 1;
-	char *pattern;
+	const S32 path_len = strlen(path);
+	const S32 pattern_len = path_len + 2;
+	const S32 pattern_size = (server->unicode_enabled) ? 2 * (pattern_len + 1) : pattern_len + 1;
+	STR pattern;
 
-	int entry_length;
+	S32 entry_length;
 
 	ENTER();
 
@@ -3119,7 +3117,7 @@ smb_proc_readdir_long (
 
 	if(dircache->sid == -1 && dircache->close_sid != -1)
 	{
-		int sid = dircache->close_sid;
+		S32 sid = dircache->close_sid;
 
 		D(("closing previous find-first/find-next session with sid=0x%04lx", sid));
 
@@ -3169,7 +3167,7 @@ smb_proc_readdir_long (
 			goto out;
 		}
 
-		memset (outbuf, 0, sizeof(word) * smb_setup1);
+		memset (outbuf, 0, sizeof(U16) * smb_setup1);
 
 		ASSERT( smb_payload_size(server, 15, 3 + 12 + pattern_size) >= 0 );
 
@@ -3442,15 +3440,15 @@ smb_proc_readdir_long (
 	return(result);
 }
 
-int
+S32
 smb_proc_readdir (
 	struct smb_server *server,
-	const char *path,
+	CONST_STR path,
 	dircache_t * dircache,
-	int * end_of_search_ptr,
-	int * error_ptr)
+	S32 * end_of_search_ptr,
+	S32 * error_ptr)
 {
-	int result;
+	S32 result;
 
 	if (server->protocol >= PROTOCOL_LANMAN2)
 		result = smb_proc_readdir_long (server, path, dircache, end_of_search_ptr, error_ptr);
@@ -3460,13 +3458,13 @@ smb_proc_readdir (
 	return result;
 }
 
-int
-smb_proc_getattr_core (struct smb_server *server, const char *path, int len, struct smb_dirent *entry, int * error_ptr)
+S32
+smb_proc_getattr_core (struct smb_server *server, CONST_STR path, S32 len, struct smb_dirent *entry, S32 * error_ptr)
 {
-	int result;
-	char *p;
-	char *buf = server->transmit_buffer;
-	int path_size;
+	S32 result;
+	U8 *p;
+	U8 *buf = server->transmit_buffer;
+	S32 path_size;
 
 	D(("path='%s'", escape_name(path)));
 
@@ -3540,28 +3538,25 @@ smb_proc_getattr_core (struct smb_server *server, const char *path, int len, str
 	return result;
 }
 
-int
+S32
 smb_query_path_information(
 	struct smb_server *server,
-	const char *path,
-	int len,
-	int fid,
+	CONST_STR path,
+	S32 len,
+	S32 fid,
 	struct smb_dirent *entry,
-	int * error_ptr)
+	S32 * error_ptr)
 {
-	unsigned char *outbuf = server->transmit_buffer;
-	dword ext_file_attributes;
-	dword end_of_file_low;
-	dword end_of_file_high;
-	int is_directory;
-	dword file_name_length;
-	int parameter_count;
-	const char * file_name;
-	char * p;
-	int result;
-	char *resp_data = NULL;
-	int resp_data_len = 0;
-	int path_size;
+	U8 *outbuf = server->transmit_buffer;
+	U32 ext_file_attributes;
+	U32 end_of_file_low;
+	U32 end_of_file_high;
+	S32 parameter_count;
+	U8 *p;
+	S32 result;
+	U8 *resp_data = NULL;
+	S32 resp_data_len = 0;
+	S32 path_size;
 
  retry:
 
@@ -3663,23 +3658,23 @@ smb_query_path_information(
 	p = resp_data;
 
 	entry->ctime = convert_long_date_to_time_t(p);
-	p += 2 * sizeof(dword); /* CreateTime */
+	p += 2 * sizeof(U32); /* CreateTime */
 
 	entry->atime = convert_long_date_to_time_t(p);
-	p += 2 * sizeof(dword); /* LastAccessTime */
+	p += 2 * sizeof(U32); /* LastAccessTime */
 
 	entry->wtime = convert_long_date_to_time_t(p);
-	p += 2 * sizeof(dword); /* LastWriteTime */
+	p += 2 * sizeof(U32); /* LastWriteTime */
 
 	entry->mtime = convert_long_date_to_time_t(p);
-	p += 2 * sizeof(dword); /* LastChangeTime */
+	p += 2 * sizeof(U32); /* LastChangeTime */
 
 	p = smb_decode_dword(p, &ext_file_attributes);
 	entry->attr = ext_file_attributes;
 
-	p += sizeof(dword); /* Reserved */
+	p += sizeof(U32); /* Reserved */
 
-	p += 2 * sizeof(dword); /* AllocationSize */
+	p += 2 * sizeof(U32); /* AllocationSize */
 
 	p = smb_decode_dword(p, &end_of_file_low);
 	p = smb_decode_dword(p, &end_of_file_high);
@@ -3687,32 +3682,28 @@ smb_query_path_information(
 	entry->size_low = end_of_file_low;
 	entry->size_high = end_of_file_high;
 
-	p += sizeof(dword); /* Number of links */
-
-	p += 1; /* Delete pending */
-
-	is_directory = (*p);
-	p += 1; /* Directory */
-
-	p += sizeof(word); /* Reserved */
-
-	p += sizeof(dword); /* Extended attribute size */
-
-	/* File name follows the length field. */
-	file_name = smb_decode_dword(p, &file_name_length);
+	p += sizeof(U32); /* Number of links */
 
 	#if DEBUG
 	{
-		TEXT name[SMB_MAXNAMELEN+1];
+		char name[SMB_MAXNAMELEN+1];
 		struct tm tm;
 		QUAD entry_size_quad;
+		U32 file_name_length;
+		const U8 *file_name;
+
+		p += 2; /* Delete pending and directory flags */
+		p += sizeof(U16); /* Reserved */
+		p += sizeof(U32); /* Extended attribute size */
+
+		file_name = smb_decode_dword(p, &file_name_length);
 
 		/* Let's show what the name of the object in
 		 * question is supposed to look like. The
 		 * text is provided as 16-bit characters,
 		 * even if Unicode mode is not enabled.
 		 */
-		copy_utf16le_to_latin1(name, sizeof(name), file_name, file_name_length / sizeof(word));
+		copy_utf16le_to_latin1(name, sizeof(name), file_name, file_name_length / sizeof(U16));
 
 		entry_size_quad.Low		= entry->size_low;
 		entry_size_quad.High	= entry->size_high;
@@ -3740,11 +3731,11 @@ smb_query_path_information(
 }
 
 /* smb_proc_getattrE: entry->fid must be valid */
-int
-smb_proc_getattrE (struct smb_server *server, struct smb_dirent *entry, int * error_ptr)
+S32
+smb_proc_getattrE (struct smb_server *server, struct smb_dirent *entry, S32 * error_ptr)
 {
-	char *buf = server->transmit_buffer;
-	int result;
+	U8 *buf = server->transmit_buffer;
+	S32 result;
 
  retry:
 
@@ -3793,13 +3784,13 @@ smb_proc_getattrE (struct smb_server *server, struct smb_dirent *entry, int * er
 	return result;
 }
 
-int
-smb_set_file_information(struct smb_server *server, struct smb_dirent *entry, const QUAD * const size_quad, int * error_ptr)
+S32
+smb_set_file_information(struct smb_server *server, struct smb_dirent *entry, const QUAD * const size_quad, S32 * error_ptr)
 {
-	unsigned char *outbuf = server->transmit_buffer;
-	int data_size;
-	char * p;
-	int result;
+	U8 *outbuf = server->transmit_buffer;
+	S32 data_size;
+	U8 *p;
+	S32 result;
 	QUAD change_time_quad;
 
  retry:
@@ -3913,15 +3904,15 @@ smb_set_file_information(struct smb_server *server, struct smb_dirent *entry, co
 /* In core protocol, there is only 1 time to be set, we use
  * entry->mtime, to make touch work.
  */
-int
-smb_proc_setattr_core (struct smb_server *server, const char *path, int len, const struct smb_dirent *new_finfo, int * error_ptr)
+S32
+smb_proc_setattr_core (struct smb_server *server, CONST_STR path, S32 len, const struct smb_dirent *new_finfo, S32 * error_ptr)
 {
-	dword local_time;
-	char *p;
-	char *buf = server->transmit_buffer;
-	int result;
-	int path_size;
-	dword attr;
+	U32 local_time;
+	U8 *p;
+	U8 *buf = server->transmit_buffer;
+	S32 result;
+	S32 path_size;
+	U32 attr;
 
 	/* Don't do anything if mtime is unset. */
 	if(new_finfo->mtime == 0 || new_finfo->mtime == (time_t)-1)
@@ -4000,14 +3991,14 @@ smb_proc_setattr_core (struct smb_server *server, const char *path, int len, con
 	return result;
 }
 
-int
-smb_proc_setattrE (struct smb_server *server, word fid, struct smb_dirent *new_entry, int * error_ptr)
+S32
+smb_proc_setattrE (struct smb_server *server, U16 fid, struct smb_dirent *new_entry, S32 * error_ptr)
 {
-	char *buf = server->transmit_buffer;
-	word date, time_value;
+	U8 *buf = server->transmit_buffer;
+	U16 date, time_value;
 	time_t ctime, atime, mtime;
-	int num_changes;
-	int result;
+	S32 num_changes;
+	S32 result;
 
 	/* We cache these because if the connection needs to be
 	 * reestablished, the direntry values will all get
@@ -4090,24 +4081,24 @@ smb_proc_setattrE (struct smb_server *server, word fid, struct smb_dirent *new_e
 	return result;
 }
 
-int
-smb_proc_dskattr (struct smb_server *server, struct smb_dskattr *attr, int * error_ptr)
+S32
+smb_proc_dskattr (struct smb_server *server, struct smb_dskattr *attr, S32 * error_ptr)
 {
-	char *resp_data = NULL;
-	int resp_data_len = 0;
+	U8 *resp_data = NULL;
+	S32 resp_data_len = 0;
 
-	int result;
-	char *p;
+	S32 result;
+	U8 *p;
 
  retry:
 
 	if (!server->prefer_core_protocol && server->protocol >= PROTOCOL_NT1)
 	{
-		unsigned char *outbuf = server->transmit_buffer;
-		dword total_allocation_units;
-		dword total_free_allocation_units;
-		dword sectors_per_allocation_unit;
-		dword bytes_per_sector;
+		U8 *outbuf = server->transmit_buffer;
+		U32 total_allocation_units;
+		U32 total_free_allocation_units;
+		U32 sectors_per_allocation_unit;
+		U32 bytes_per_sector;
 
 		ASSERT( smb_payload_size(server, 15, 3 + 2) >= 0 );
 
@@ -4159,12 +4150,12 @@ smb_proc_dskattr (struct smb_server *server, struct smb_dskattr *attr, int * err
 		p = resp_data;
 
 		p = smb_decode_dword (p, &total_allocation_units);
-		p += sizeof(dword);
+		p += sizeof(U32);
 
 		SHOWVALUE(total_allocation_units);
 
 		p = smb_decode_dword (p, &total_free_allocation_units);
-		p += sizeof(dword);
+		p += sizeof(U32);
 
 		SHOWVALUE(total_free_allocation_units);
 
@@ -4182,10 +4173,10 @@ smb_proc_dskattr (struct smb_server *server, struct smb_dskattr *attr, int * err
 	}
 	else
 	{
-		word total_units;
-		word sectors_per_unit;
-		word bytes_per_sector;
-		word free_units;
+		U16 total_units;
+		U16 sectors_per_unit;
+		U16 bytes_per_sector;
+		U16 free_units;
 
 		ASSERT( smb_payload_size(server, 0, 0) >= 0 );
 
@@ -4228,11 +4219,11 @@ smb_proc_dskattr (struct smb_server *server, struct smb_dskattr *attr, int * err
 struct smb_prots
 {
 	enum smb_protocol	prot;
-	const char *		name;
+	CONST_STR		name;
 };
 
-static int
-smb_proc_reconnect (struct smb_server *server, int * error_ptr)
+static S32
+smb_proc_reconnect (struct smb_server *server, S32 * error_ptr)
 {
 	static const struct smb_prots prots[] =
 	{
@@ -4264,24 +4255,24 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 	 * not be much larger than 65535 bytes, though, since the transmission
 	 * buffer only has some extra 1024 bytes of room at the end.
 	 */
-	const int safety_margin = 1024;
-	const int num_prots = sizeof(prots) / sizeof(prots[0]);
+	const S32 safety_margin = 1024;
+	const S32 num_prots = sizeof(prots) / sizeof(prots[0]);
 	const char dev[] = "A:";
-	int i, plength;
-	const int default_max_buffer_size = 1024; /* Space needed for first request. */
-	int given_max_xmit;
-	int result;
-	word dialect_index;
-	byte *p;
-	unsigned char oem_password[24];
-	int oem_password_len;
-	unsigned char unicode_password[24];
-	int unicode_password_len;
-	char * share_name = NULL;
-	byte *packet;
-	dword max_buffer_size;
-	int packet_size;
-	int enable_unicode = 0;
+	S32 i, plength;
+	const S32 default_max_buffer_size = 1024; /* Space needed for first request. */
+	S32 given_max_xmit;
+	S32 result;
+	U16 dialect_index;
+	U8 *p;
+	U8 oem_password[24];
+	S32 oem_password_len;
+	U8 unicode_password[24];
+	S32 unicode_password_len;
+	STR share_name = NULL;
+	U8 *packet;
+	U32 max_buffer_size;
+	S32 packet_size;
+	S32 enable_unicode = 0;
 
 	result = smb_connect (server, error_ptr);
 	if (result < 0)
@@ -4322,8 +4313,8 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 	 * it could be the other way round.
 	 */
 	packet_size = server->max_recv;
-	if (packet_size < (int)server->max_buffer_size)
-		packet_size = (int)server->max_buffer_size;
+	if (packet_size < (S32)server->max_buffer_size)
+		packet_size = (S32)server->max_buffer_size;
 
 	SHOWVALUE(packet_size);
 
@@ -4362,7 +4353,7 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 		/* Careful: the SMB packet length does not include the
 		 *          size of the NetBIOS header itself.
 		 */
-		smb_encode_smb_length (packet, (byte *) p - (byte *) (packet + NETBIOS_HEADER_SIZE));
+		smb_encode_smb_length (packet, (U8 *) p - (U8 *) (packet + NETBIOS_HEADER_SIZE));
 
 		packet[0] = 0x81; /* SESSION REQUEST */
 
@@ -4438,8 +4429,8 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 
 	if (server->protocol > PROTOCOL_LANMAN1)
 	{
-		int user_len = strlen (server->mount_data.username);
-		dword server_sesskey;
+		S32 user_len = strlen (server->mount_data.username);
+		U32 server_sesskey;
 
 		/*
 		D(("password = %s",server->mount_data.password));
@@ -4455,7 +4446,7 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 			SHOWMSG("NT LAN Manager or newer");
 
 			/* Skip "max mpx count" (1 word) and "max number vcs" (1 word). */
-			p += 2 * sizeof(word);
+			p += 2 * sizeof(U16);
 
 			p = smb_decode_dword(p, &max_buffer_size);
 			SHOWVALUE (max_buffer_size);
@@ -4472,7 +4463,7 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 			p = smb_decode_dword(p, &server->capabilities);
 
 			/* Skip "system time" (1 qword) and "server time zone" (1 word). */
-			p += 2 * sizeof(dword) + sizeof(word);
+			p += 2 * sizeof(U32) + sizeof(U16);
 
 			server->crypt_key_length = (*p);
 
@@ -4483,7 +4474,7 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 		/* LAN Manager 2.0 or older */
 		else
 		{
-			word blkmode;
+			U16 blkmode;
 
 			SHOWMSG("LAN Manager 2.0 or older");
 
@@ -4524,13 +4515,13 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 			/* Maximum password length for smb_encrypt() is 14 characters, which
 			 * does not include the terminating NUL byte.
 			 */
-			smb_encrypt(server->mount_data.password,server->crypt_key,oem_password);
+			smb_encrypt((const U8 *)server->mount_data.password,server->crypt_key,oem_password);
 			oem_password_len = 24;
 
 			/* Maximum password length for smb_nt_encrypt() is 128 characters, which
 			 * does not include the terminating NUL byte.
 			 */
-			smb_nt_encrypt(server->mount_data.password,server->crypt_key,unicode_password);
+			smb_nt_encrypt((const U8 *)server->mount_data.password,server->crypt_key,unicode_password);
 			unicode_password_len = 24;
 		}
 		else
@@ -4564,10 +4555,10 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 		/* NT LAN Manager or newer. */
 		if (server->protocol >= PROTOCOL_NT1)
 		{
-			const char *native_os = "AmigaOS";
-			const char *native_lanman = VERS;
-			dword client_capabilities;
-			int num_bytes;
+			CONST_STR native_os = "AmigaOS";
+			CONST_STR native_lanman = VERS;
+			U32 client_capabilities;
+			S32 num_bytes;
 
 			SHOWMSG("server->protocol >= PROTOCOL_NT1");
 
@@ -4663,7 +4654,7 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 				 */
 				if(server->unicode_enabled)
 				{
-					int i,j;
+					S32 i,j;
 
 					/* Simplistic conversion to UTF16LE -- we do this here
 					 * because the password must not be NUL-terminated, which
@@ -4700,8 +4691,8 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 			/* Add the user name, the workgroup name, etc. as Unicode strings? */
 			if(server->unicode_enabled)
 			{
-				const char * s;
-				int l;
+				CONST_STR s;
+				S32 l;
 
 				copy_latin1_to_utf16le(p,2 * (user_len + 1),server->mount_data.username,user_len);
 				p += 2 * (user_len + 1);
@@ -4733,13 +4724,13 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 					p += user_len + 1;
 				}
 
-				strcpy (p, server->mount_data.workgroup_name);
-				p += strlen (p) + 1;
+				strcpy ((STR)p, server->mount_data.workgroup_name);
+				p += strlen ((CONST_STR)p) + 1;
 
-				strcpy (p, native_os);
-				p += strlen (p) + 1;
+				strcpy ((STR)p, native_os);
+				p += strlen ((CONST_STR)p) + 1;
 
-				strcpy (p, native_lanman);
+				strcpy ((STR)p, native_lanman);
 			}
 		}
 		/* LAN Manager 2.0 or older */
@@ -4799,11 +4790,11 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 	if(server->protocol > PROTOCOL_LANMAN1 &&
 	  (server->security_mode & (NEGOTIATE_USER_SECURITY|NEGOTIATE_ENCRYPT_PASSWORDS)) == (NEGOTIATE_USER_SECURITY|NEGOTIATE_ENCRYPT_PASSWORDS))
 	{
-		int server_name_len;
-		int service_len;
-		int share_name_len;
-		int share_name_size;
-		int padding_needed;
+		S32 server_name_len;
+		S32 service_len;
+		S32 share_name_len;
+		S32 share_name_size;
+		S32 padding_needed;
 
 		SHOWMSG("protocol is LAN Manager 2.0 or better, user level access is enabled, encrypted passwords are used.");
 
@@ -4871,7 +4862,7 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 
 		p += share_name_size;
 
-		strcpy(p,dev);
+		strcpy ((STR)p,dev);
 
 		SHOWMSG("Using SMB_TREE_CONNECT_ANDX");
 
@@ -4890,7 +4881,7 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 	}
 	else
 	{
-		word decoded_max_xmit;
+		U16 decoded_max_xmit;
 
 		SHOWMSG("Using SMB_TREE_CONNECT");
 
@@ -4935,7 +4926,7 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 	 * as much data as the buffer size allows, in a single consecutive
 	 * buffer which follows the SMB message header.
 	 */
-	if(packet_size < (int)max_buffer_size)
+	if(packet_size < (S32)max_buffer_size)
 	{
 		SHOWVALUE(packet_size);
 
@@ -4968,7 +4959,7 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 	/* Finally, limit the amount of data to send to the server,
 	 * if requested.
 	 */
-	if(8000 <= server->mount_data.given_max_xmit && server->mount_data.given_max_xmit < (int)max_buffer_size)
+	if(8000 <= server->mount_data.given_max_xmit && server->mount_data.given_max_xmit < (S32)max_buffer_size)
 	{
 		max_buffer_size = server->mount_data.given_max_xmit;
 		D(("maximum buffer size limited to %ld bytes", max_buffer_size));
@@ -5001,10 +4992,10 @@ smb_proc_reconnect (struct smb_server *server, int * error_ptr)
 /* smb_proc_reconnect: server->transmit_buffer is allocated with
  * server->max_buffer_size bytes if and only if we return >= 0
  */
-int
-smb_proc_connect (struct smb_server *server, int * error_ptr)
+S32
+smb_proc_connect (struct smb_server *server, S32 * error_ptr)
 {
-	int result;
+	S32 result;
 
 	result = smb_proc_reconnect (server, error_ptr);
 
@@ -5018,10 +5009,10 @@ smb_proc_connect (struct smb_server *server, int * error_ptr)
 }
 
 static void
-smb_printerr (int class, int num)
+smb_printerr (S32 class, S32 num)
 {
 	const err_code_struct *err;
-	int i, j;
+	S32 i, j;
 
 	for (i = 0; err_classes[i].class; i++)
 	{
