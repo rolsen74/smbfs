@@ -269,8 +269,8 @@ splay_tree_remove(
 					t->sn_next = result->sn_next;
 				}
 			}
-			/* No duplicates expected; we found what we came for. */
-			else
+			/* A request for a specific node must match its identity. */
+			else if (this_node == NULL || this_node == t)
 			{
 				result = t;
 

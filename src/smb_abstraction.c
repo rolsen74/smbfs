@@ -59,6 +59,7 @@ reset_dircache (dircache_t * dircache)
 	dircache->sid = -1;
 	dircache->close_sid = -1;
 	dircache->num_entries_read = 0;
+	dircache->cache_base = 0;
 }
 
 /*****************************************************************************/
@@ -148,7 +149,9 @@ invalidate_dircache(dircache_t * dircache)
 	dircache->cache_used = dircache->base = 0;
 	dircache->is_valid = FALSE;
 	dircache->sid = -1;
+	dircache->close_sid = -1;
 	dircache->num_entries_read = 0;
+	dircache->cache_base = 0;
 
 	if(dircache->cache_for != NULL)
 	{
@@ -191,7 +194,14 @@ allocate_dircache(S32 cache_size)
 
 	ENTER();
 
-	dircache = malloc(sizeof(*dircache) + (cache_size-1) * sizeof(dircache->cache));
+	if(cache_size < 1 || (size_t)cache_size >
+	   (SIZE_MAX - sizeof(*dircache)) / sizeof(dircache->cache[0]))
+	{
+		RETURN(NULL);
+		return(NULL);
+	}
+
+	dircache = malloc(sizeof(*dircache) + (size_t)cache_size * sizeof(dircache->cache[0]));
 	if(dircache == NULL)
 		goto out;
 
@@ -365,6 +375,7 @@ smba_connect (
 
 	memset (res, 0, sizeof(*res));
 	memset (&data, 0, sizeof (data));
+	res->server.mount_data.fd = -1;
 	memset (hostname, 0, sizeof (hostname));
 
 	NewList ((struct List *)&res->dircache_list);
@@ -455,9 +466,12 @@ smba_connect (
 
 	if(gethostname (hostname, MAXHOSTNAMELEN) < 0)
 	{
+		(*error_ptr) = errno;
 		report_error("Could not look up local host name (%ld, %s).",(*error_ptr),posix_strerror(*error_ptr));
 		goto error_occured;
 	}
+
+	hostname[sizeof(hostname) - 1] = '\0';
 
 	/* Only retain the host name, drop any domain names following it. */
 	if ((s = strchr (hostname, '.')) != NULL)
@@ -547,15 +561,6 @@ smba_connect (
 		data.addr.sin_port = port;
 	}
 
-	data.fd = socket (AF_INET, SOCK_STREAM, 0);
-	if (data.fd < 0)
-	{
-		report_error("socket() call failed (%ld, %s).", errno, posix_strerror(errno));
-
-		(*error_ptr) = errno;
-		goto error_occured;
-	}
-
 	strlcpy (data.service, connect_parameters->service, sizeof(data.service));
 
 	D(("service = '%s'",data.service));
@@ -606,6 +611,14 @@ smba_connect (
 		string_toupper (data.client_name);
 	}
 
+	data.fd = socket (AF_INET, SOCK_STREAM, 0);
+	if (data.fd < 0)
+	{
+		(*error_ptr) = errno;
+		report_error("socket() call failed (%ld, %s).", (*error_ptr), posix_strerror(*error_ptr));
+		goto error_occured;
+	}
+
 	res->server.mount_data = data;
 
 	init_open_file_list(res);
@@ -628,8 +641,7 @@ smba_connect (
 		(*smb_error_class_ptr) = res->server.rcls;
 		(*smb_error_ptr) = res->server.err;
 
-		cleanup_server_dircache (res);
-		free (res);
+		smba_disconnect(res);
 	}
 
 	return result;
@@ -642,8 +654,8 @@ smba_disconnect (smba_server_t * server)
 {
 	ASSERT( server != NULL );
 
-	if(server->server.mount_data.fd >= 0)
-		CloseSocket (server->server.mount_data.fd);
+	smb_release(&server->server);
+	free(server->server.transmit_buffer);
 
 	cleanup_server_dircache(server);
 
@@ -1074,12 +1086,41 @@ smba_close (smba_server_t * s, smba_file_t * f)
 
 /*****************************************************************************/
 
+/* Match request offsets to the wire width and leave room for the final byte. */
+static BOOL
+range_fits_u32(const QUAD * offset, S32 len)
+{
+	return(offset->High == 0 && (U32)(len - 1) <= UINT32_MAX - offset->Low);
+}
+
+/* A successful write of a nonempty chunk must make progress. */
+static S32
+checked_transfer_result(S32 result, S32 count, S32 minimum, S32 * error_ptr)
+{
+	if(result >= 0 && (result < minimum || result > count))
+	{
+		(*error_ptr) = EIO;
+		return(-1);
+	}
+
+	return(result);
+}
+
 S32
 smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * error_ptr)
 {
 	S32 max_receive = f->server->server.max_recv;
 	S32 num_bytes_read = 0;
 	S32 result;
+
+	if(len <= 0)
+	{
+		if(len == 0)
+			return(0);
+
+		(*error_ptr) = EINVAL;
+		return(-1);
+	}
 
 	result = make_open (f, open_need_fid, open_read_only, open_dont_truncate, error_ptr);
 	if (result < 0)
@@ -1115,7 +1156,7 @@ smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * 
 		 * This leaves 'max_receive' - 60 for the payload.
 		 */
 
-		max_readx_size = f->server->server.max_buffer_size - 60;
+		max_readx_size = (S32)min(f->server->server.max_buffer_size, 65535U + 60) - 60;
 
 		if((f->server->server.capabilities & CAP_LARGE_READX) != 0)
 			max_readx_size = 65535;
@@ -1127,13 +1168,28 @@ smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * 
 		if(max_readx_size > f->server->server.transmit_buffer_size - 62)
 			max_readx_size = f->server->server.transmit_buffer_size - 62;
 
+		if(f->server->server.protocol < PROTOCOL_NT1 && !range_fits_u32(offset, len))
+		{
+			(*error_ptr) = EFBIG;
+			result = -1;
+			goto out;
+		}
+
 		D(("len = %ld, max_readx_size = %ld", len, max_readx_size));
+
+		if(max_readx_size <= 0)
+		{
+			(*error_ptr) = EIO;
+			result = -1;
+			goto out;
+		}
 
 		do
 		{
 			count = min(len, max_readx_size);
 
 			result = smb_proc_readx (&f->server->server, &f->dirent, &position_quad, count, data, error_ptr);
+			result = checked_transfer_result(result, count, 0, error_ptr);
 			if (result < 0)
 				goto out;
 
@@ -1153,9 +1209,16 @@ smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * 
 	/* SMB_COM_READ_RAW and SMB_COM_WRITE_RAW supported? */
 	else if ((f->server->server.capabilities & CAP_RAW_MODE) != 0)
 	{
-		S32 max_raw_size = f->server->server.max_raw_size;
+		S32 max_raw_size = min(f->server->server.max_raw_size, 65535U);
 		QUAD position_quad = (*offset);
 		S32 n;
+
+		if(min(max_raw_size, max_receive) <= 0)
+		{
+			(*error_ptr) = EIO;
+			result = -1;
+			goto out;
+		}
 
 		do
 		{
@@ -1173,11 +1236,9 @@ smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * 
 				n = max_receive;
 
 			result = smb_proc_read_raw (&f->server->server, &f->dirent, &position_quad, n, data, error_ptr);
-			if(result <= 0)
-			{
-				D(("!!! wanted to read %ld bytes, got %ld",n,result));
-				break;
-			}
+			result = checked_transfer_result(result, n, 0, error_ptr);
+			if(result < 0)
+				goto out;
 
 			num_bytes_read += result;
 			len -= result;
@@ -1195,7 +1256,7 @@ smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * 
 	else
 	{
 		S32 max_size_smb_com_read;
-		off_t position = offset->Low;
+		U32 position = offset->Low;
 		S32 count;
 
 		/* Calculate the maximum number of bytes that could be transferred with
@@ -1220,7 +1281,7 @@ smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * 
 		 * This leaves 'max_buffer_size' - 48 for the payload.
 		 */
 		/*max_size_smb_com_read = f->server->server.max_buffer_size - SMB_HEADER_LEN - 5 * 2 - 5;*/
-		max_size_smb_com_read = f->server->server.max_buffer_size - 48;
+		max_size_smb_com_read = (S32)min(f->server->server.max_buffer_size, 65535U + 48) - 48;
 
 		/* ZZZ SMB_COM_READ uses the packet buffer to receive
 		 * the data, which is why there is another limit to how
@@ -1229,12 +1290,24 @@ smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * 
 		if(max_size_smb_com_read > f->server->server.transmit_buffer_size - 48)
 			max_size_smb_com_read = f->server->server.transmit_buffer_size - 48;
 
+		if(!range_fits_u32(offset, len))
+		{
+			(*error_ptr) = EFBIG;
+			result = -1;
+			goto out;
+		}
+
+		if(min(max_size_smb_com_read, max_receive) <= 0)
+		{
+			(*error_ptr) = EIO;
+			result = -1;
+			goto out;
+		}
+
 		do
 		{
 			/* SMB_COM_READ can read only up to 65535 bytes anyway. */
 			count = min(len, 65535);
-			if(count == 0)
-				break;
 
 			if(count > max_size_smb_com_read)
 				count = max_size_smb_com_read;
@@ -1244,6 +1317,7 @@ smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * 
 				count = max_receive;
 
 			result = smb_proc_read (&f->server->server, &f->dirent, position, count, data, error_ptr);
+			result = checked_transfer_result(result, count, 0, error_ptr);
 			if (result < 0)
 				goto out;
 
@@ -1265,6 +1339,9 @@ smba_read (smba_file_t * f, U8 *data, S32 len, const QUAD * const offset, S32 * 
 
  out:
 
+	if(result < 0 && num_bytes_read > 0)
+		result = num_bytes_read;
+
 	return result;
 }
 
@@ -1277,13 +1354,22 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 	S32 max_buffer_size;
 	S32 result;
 
+	if(len <= 0)
+	{
+		if(len == 0)
+			return(0);
+
+		(*error_ptr) = EINVAL;
+		return(-1);
+	}
+
 	result = make_open (f, open_need_fid, open_writable, open_dont_truncate, error_ptr);
 	if (result < 0)
 		goto out;
 
 	D(("maximum buffer size = %ld", f->server->server.max_buffer_size));
 
-	max_buffer_size = f->server->server.max_buffer_size;
+	max_buffer_size = min(f->server->server.max_buffer_size, 65535U + 64);
 
 	/* SMB_COM_WRITE_ANDX supported? */
 	if (f->server->server.protocol >= PROTOCOL_LANMAN1 && !f->server->server.prefer_core_protocol)
@@ -1324,17 +1410,30 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 		if((f->server->server.capabilities & CAP_LARGE_WRITEX) != 0)
 			max_writex_size = 65535;
 
+		if(f->server->server.protocol < PROTOCOL_NT1 && !range_fits_u32(offset, len))
+		{
+			(*error_ptr) = EFBIG;
+			result = -1;
+			goto out;
+		}
+
 		D(("len = %ld, max_writex_size = %ld", len, max_writex_size));
+
+		if(max_writex_size <= 0)
+		{
+			(*error_ptr) = EIO;
+			result = -1;
+			goto out;
+		}
 
 		do
 		{
 			n = min(len, max_writex_size);
 
-			ASSERT( n > 0 );
-
 			D(("writing %ld bytes; offset=%s, len=%ld", n, convert_quad_to_string(&position_quad), len));
 
 			result = smb_proc_writex(&f->server->server, &f->dirent, &position_quad, n, data, error_ptr);
+			result = checked_transfer_result(result, n, 1, error_ptr);
 			if(result < 0)
 				goto out;
 
@@ -1349,8 +1448,9 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 	}
 	else if ((f->server->server.capabilities & CAP_RAW_MODE) != 0)
 	{
-		S32 max_raw_size = f->server->server.max_raw_size;
+		S32 max_raw_size = min(f->server->server.max_raw_size, 65535U);
 		S32 max_size_smb_com_write_raw;
+		S32 first_packet_limit;
 		QUAD position_quad = (*offset);
 		S32 n;
 
@@ -1372,7 +1472,11 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 		 *
 		 * This leaves 'max_buffer_size' - 63 for the payload.
 		 */
+		first_packet_limit = min(max_buffer_size, 65535) - 63;
 		max_size_smb_com_write_raw = max(max_buffer_size, max_raw_size) - 63;
+
+		/* The initial request carries count - first_packet_limit bytes. */
+		max_size_smb_com_write_raw = min(max_size_smb_com_write_raw, 2 * first_packet_limit);
 
 		/* SMB_COM_WRITE_RAW cannot transmit more than 65535 bytes. */
 		if(max_size_smb_com_write_raw > 65535)
@@ -1380,11 +1484,16 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 
 		D(("len = %ld, max_size_smb_com_write_raw = %ld", len, max_size_smb_com_write_raw));
 
+		if(min(max_size_smb_com_write_raw, max_raw_size) <= 0)
+		{
+			(*error_ptr) = EIO;
+			result = -1;
+			goto out;
+		}
+
 		do
 		{
 			n = min(len, max_size_smb_com_write_raw);
-
-			ASSERT( n > 0 );
 
 			if(n > max_raw_size)
 				n = max_raw_size;
@@ -1392,6 +1501,7 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 			ASSERT( n <= 65535 );
 
 			result = smb_proc_write_raw (&f->server->server, &f->dirent, &position_quad, n, data, error_ptr);
+			result = checked_transfer_result(result, n, 1, error_ptr);
 			if(result < 0)
 				goto out;
 
@@ -1405,7 +1515,7 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 	else
 	{
 		S32 max_size_smb_com_write, count;
-		off_t position = offset->Low;
+		U32 position = offset->Low;
 
 		/* Calculate the maximum number of bytes that could be transferred with
 		 * a single SMBwrite packet...
@@ -1437,15 +1547,28 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 
 		D(("len = %ld, max_size_smb_com_write = %ld", len, max_size_smb_com_write));
 
+		if(!range_fits_u32(offset, len))
+		{
+			(*error_ptr) = EFBIG;
+			result = -1;
+			goto out;
+		}
+
+		if(max_size_smb_com_write <= 0)
+		{
+			(*error_ptr) = EIO;
+			result = -1;
+			goto out;
+		}
+
 		do
 		{
 			count = min(len, max_size_smb_com_write);
-			if(count == 0)
-				break;
 
 			ASSERT( count <= 65535 );
 
 			result = smb_proc_write (&f->server->server, &f->dirent, position, count, data, error_ptr);
+			result = checked_transfer_result(result, count, 1, error_ptr);
 			if (result < 0)
 				goto out;
 
@@ -1488,6 +1611,9 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 			f->dirent.size_low	= new_position_quad.Low;
 			f->dirent.size_high	= new_position_quad.High;
 		}
+
+		if(result < 0)
+			result = num_bytes_written;
 	}
 
 	return result;
@@ -1497,7 +1623,7 @@ smba_write (smba_file_t * f, const U8 *data, S32 len, const QUAD * const offset,
 
 /* perform a single record-lock */
 S32
-smba_lockrec (smba_file_t *f, S32 offset, S32 len, S32 mode, S32 unlocked, S32 timeout, S32 * error_ptr)
+smba_lockrec (smba_file_t *f, S64 offset, S64 len, S32 mode, S32 unlocked, S32 timeout, S32 * error_ptr)
 {
 	struct smb_lkrng *rec_lock = NULL;
 	S32 result;
@@ -1621,6 +1747,13 @@ smba_setattr (smba_file_t * f, const smba_stat_t * st, const QUAD * const size, 
 	S32 result = 0;
 	U32 attrs;
 
+	if(size != NULL && size->High != 0 &&
+	   (f->server->server.prefer_core_protocol || f->server->server.protocol < PROTOCOL_LANMAN2))
+	{
+		(*error_ptr) = EFBIG;
+		return(-1);
+	}
+
 	if (st != NULL)
 	{
 		if (st->atime != 0 && st->atime != (time_t)-1 && f->dirent.atime != st->atime)
@@ -1712,7 +1845,8 @@ S32
 smba_readdir (smba_file_t * f, S32 offs, S32 restart, PTR callback_data, smba_callback_t callback, S32 * eof_ptr, S32 * error_ptr)
 {
 	const struct smb_dirent * dirent;
-	S32 cache_index = 0;
+	S32 cache_index;
+	S32 position;
 	S32 eof = FALSE;
 	S32 num_entries;
 	smba_stat_t data;
@@ -1720,6 +1854,14 @@ smba_readdir (smba_file_t * f, S32 offs, S32 restart, PTR callback_data, smba_ca
 
 	if(eof_ptr != NULL)
 		(*eof_ptr) = FALSE;
+
+	if(!restart && offs < 0)
+	{
+		(*error_ptr) = EINVAL;
+		return(-1);
+	}
+
+	position = restart ? 0 : offs;
 
 	result = make_open (f, open_dont_need_fid, open_read_only, open_dont_truncate, error_ptr);
 	if (result < 0)
@@ -1730,6 +1872,7 @@ smba_readdir (smba_file_t * f, S32 offs, S32 restart, PTR callback_data, smba_ca
 	{
 		S32 num_directory_caches_in_use = 0;
 		S32 num_directory_caches_total = 0;
+		S32 sid;
 		dircache_t * dircache;
 
 		for(dircache = (dircache_t *)f->server->dircache_list.mlh_Head ;
@@ -1758,26 +1901,24 @@ smba_readdir (smba_file_t * f, S32 offs, S32 restart, PTR callback_data, smba_ca
 			dircache->cache_for->dircache = NULL;
 		}
 
+		sid = dircache->sid != -1 ? dircache->sid : dircache->close_sid;
 		reset_dircache(dircache);
+		dircache->close_sid = sid;
 
 		dircache->cache_for = f;
 		f->dircache = dircache;
 	}
-	else if (restart)
+	else if (restart || position < f->dircache->cache_base)
 	{
 		S32 sid;
 
 		D(("refilling cache for '%s'", escape_name(f->dircache->cache_for->dirent.complete_path)));
 
-		sid = f->dircache->sid;
+		sid = f->dircache->sid != -1 ? f->dircache->sid : f->dircache->close_sid;
 
 		reset_dircache(f->dircache);
 
 		f->dircache->close_sid = sid;
-	}
-	else
-	{
-		cache_index = offs;
 	}
 
 	/* Make sure that the cache is not easily stolen. */
@@ -1789,7 +1930,9 @@ smba_readdir (smba_file_t * f, S32 offs, S32 restart, PTR callback_data, smba_ca
 
 	while(TRUE)
 	{
-		/* Refill the directory cache? */
+		cache_index = position - f->dircache->cache_base;
+
+		/* Refill until the requested absolute entry lies in this cache. */
 		if(cache_index >= f->dircache->cache_used)
 		{
 			if(f->dircache->eof)
@@ -1803,7 +1946,8 @@ smba_readdir (smba_file_t * f, S32 offs, S32 restart, PTR callback_data, smba_ca
 			SHOWMSG("filling the directory cache");
 
 			/* Start over and read the next entries. */
-			f->dircache->cache_used = cache_index = 0;
+			f->dircache->cache_base += f->dircache->cache_used;
+			f->dircache->cache_used = 0;
 
 			/* Try to read as many entries as will fit into
 			 * the cache.
@@ -1838,6 +1982,15 @@ smba_readdir (smba_file_t * f, S32 offs, S32 restart, PTR callback_data, smba_ca
 
 			if(num_entries == 0)
 				break;
+
+			continue;
+		}
+
+		if(position == INT32_MAX)
+		{
+			(*error_ptr) = EOVERFLOW;
+			result = -1;
+			goto out;
 		}
 
 		/* Will this be the last directory entry to be processed? */
@@ -1854,10 +2007,10 @@ smba_readdir (smba_file_t * f, S32 offs, S32 restart, PTR callback_data, smba_ca
 
 		copy_dirent_to_stat_data(&data, dirent);
 
-		if ((*callback) (callback_data, cache_index, cache_index+1, dirent->complete_path, eof, &data))
+		if ((*callback) (callback_data, position, position+1, dirent->complete_path, eof, &data))
 			break;
 
-		cache_index++;
+		position++;
 
 		f->dircache->num_entries_read++;
 	}
@@ -2135,21 +2288,35 @@ smba_rename (smba_server_t * s, CONST_STR from, CONST_STR to, S32 * error_ptr)
 
 /*****************************************************************************/
 
+/* InfoData exposes signed 32-bit block counts in 512-byte units. */
+static S32
+amigados_block_count(U64 units, U64 unit_size)
+{
+	if(units > ((U64)INT32_MAX * 512) / unit_size)
+		return(INT32_MAX);
+
+	return((S32)(units * unit_size / 512));
+}
+
 S32
-smba_statfs (smba_server_t * s, S32 *bsize, S32 *blocks, S32 *bfree, S32 * error_ptr)
+smba_statfs (smba_server_t *s, S32 *blocks, S32 *used, S32 *error_ptr)
 {
 	struct smb_dskattr dskattr;
+	U64 unit_size;
+	U64 free_units;
 	S32 result;
 
-	result = smb_proc_dskattr (&s->server, &dskattr, error_ptr);
-	if (result < 0)
-		goto out;
+	result = smb_proc_dskattr(&s->server, &dskattr, error_ptr);
+	if(result < 0)
+		return(result);
 
-	(*bsize) = dskattr.blocksize * dskattr.allocblocks;
-	(*blocks) = dskattr.total;
-	(*bfree) = dskattr.free;
+	unit_size = (U64)dskattr.blocksize * dskattr.allocblocks;
+	if(unit_size == 0)
+		unit_size = 512;
 
- out:
+	free_units = min(dskattr.free, dskattr.total);
+	*blocks = amigados_block_count(dskattr.total, unit_size);
+	*used = amigados_block_count(dskattr.total - free_units, unit_size);
 
 	return(result);
 }
@@ -2232,9 +2399,12 @@ smba_change_dircache_size(struct smba_server * server, S32 cache_size)
 		AddTail(&new_dircache_list, (struct Node *)dircache);
 	}
 
-	/* Free the old cache. */
+	/* Detach live owners before releasing the old cache. */
 	while((dircache = (dircache_t *)RemHead((struct List *)&server->dircache_list)) != NULL)
+	{
+		invalidate_dircache(dircache);
 		free_dircache(dircache);
+	}
 
 	/* Put the new cache in place of the old cache. */
 	while((dircache = (dircache_t *)RemHead(&new_dircache_list)) != NULL)
@@ -2341,14 +2511,14 @@ extract_service (
 			service_name++;
 
 		len = strlen(service_name);
-		while(len > 0 && (*service_name) == ' ')
+		while(len > 0 && service_name[len-1] == ' ')
 			len--;
 
 		service_name[len] = '\0';
 
-		if(len > tcp_service_name_size)
+		if(len >= tcp_service_name_size)
 		{
-			report_error("TCP service name/port number is too long in '%s' (%ld characters are possible).",service_name,tcp_service_name_size);
+			report_error("TCP service name/port number is too long in '%s' (%ld characters are possible).",service_name,tcp_service_name_size-1);
 
 			(*error_ptr) = EINVAL;
 
@@ -2356,21 +2526,28 @@ extract_service (
 		}
 	}
 
-	if (strlen (complete_service) > server_size)
+	if (strlen (complete_service) >= server_size)
 	{
-		report_error("Server name is too long in '%s' (%ld characters are possible).",service,server_size);
+		report_error("Server name is too long in '%s' (%ld characters are possible).",service,server_size-1);
 
 		(*error_ptr) = ENAMETOOLONG;
 
 		goto out;
 	}
 
-	if (strlen (share_start) > share_size)
+	if (strlen (share_start) >= share_size)
 	{
-		report_error("Share name is too long in '%s' (%ld characters are possible).",service,share_size);
+		report_error("Share name is too long in '%s' (%ld characters are possible).",service,share_size-1);
 
 		(*error_ptr) = ENAMETOOLONG;
 
+		goto out;
+	}
+
+	if(complete_service[0] == '\0' || share_start[0] == '\0')
+	{
+		report_error("Service name '%s' must contain a server and a share.",service);
+		(*error_ptr) = EINVAL;
 		goto out;
 	}
 
@@ -2429,7 +2606,7 @@ smba_start(
 	char server_name[17], client_name[17]; /* Maximum length appears to be 16 characters for NetBIOS */
 	char username[64], password[64];
 	char workgroup[64]; /* Maximum length appears to be 15 characters */
-	char server[64], share[256], tcp_service_name[40];
+	char server[sizeof(par.server_ipname)], share[sizeof(par.service)], tcp_service_name[40];
 	struct sockaddr_in server_ip_address;
 	S32 result = -1;
 
@@ -2473,9 +2650,11 @@ smba_start(
 
 		lookup_error = h_errno;
 
-		if (h != NULL)
+		if (h != NULL && h->h_addrtype == AF_INET &&
+		    h->h_length == (int)sizeof(server_ip_address.sin_addr) &&
+		    h->h_addr_list != NULL && h->h_addr != NULL)
 		{
-			memcpy(&server_ip_address.sin_addr,h->h_addr,h->h_length);
+			memcpy(&server_ip_address.sin_addr,h->h_addr,sizeof(server_ip_address.sin_addr));
 		}
 		else if (strlen(server) > 16 || BroadcastNameQuery(server,"",(U8 *)&server_ip_address.sin_addr) != 0)
 		{
@@ -2600,15 +2779,16 @@ smba_start(
 		strlcpy(password,opt_password,sizeof(password));
 	}
 
-	if(strlen(opt_username) >= sizeof(username))
+	if(opt_username != NULL && strlen(opt_username) >= sizeof(username))
 	{
-		report_error("User name '%s' is too long (%ld characters are possible).", username,sizeof(username)-1);
+		report_error("User name '%s' is too long (%ld characters are possible).", opt_username,sizeof(username)-1);
 
 		(*error_ptr) = ENAMETOOLONG;
 		goto out;
 	}
 
-	strlcpy(username,opt_username,sizeof(username));
+	if(opt_username != NULL)
+		strlcpy(username,opt_username,sizeof(username));
 
 	if(opt_servername != NULL)
 	{
@@ -2699,7 +2879,14 @@ smba_start(
 	}
 
 	if(smba_connect_par != NULL)
+	{
+		par.server_name = the_server->server.mount_data.server_name;
+		par.client_name = the_server->server.mount_data.client_name;
+		par.username = the_server->server.mount_data.username;
+		par.password = the_server->server.mount_data.password;
+
 		(*smba_connect_par) = par;
+	}
 
 	(*smba_server_ptr) = the_server;
 

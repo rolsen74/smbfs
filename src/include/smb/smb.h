@@ -62,10 +62,10 @@ enum smb_conn_state
 
 struct smb_dskattr
 {
-	U32 total;
+	U64 total;
 	U32 allocblocks;
 	U32 blocksize;
-	U32 free;
+	U64 free;
 };
 
 /*

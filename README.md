@@ -21,7 +21,16 @@ It often helps to have *Samba* installed on your Amiga, too, as this can aid in 
 
 Last but not least, you need to be proficient in configuring and using the TCP/IP stack; networking knowledge is definitely assumed.
 
-The **smbfs** program requires *AmigaOS 2.04* or higher to work.
+This build targets *AmigaOS 4* on PowerPC. With dos.library 53.95 or newer,
+SMBFS registers a filesystem vector port for file I/O, locks, metadata,
+and directory enumeration. Legacy clients and earlier AmigaOS 4
+releases can use the DOS packet handler. SMBFS uses share-relative names
+for object IDs because SMB1 directory metadata does not supply a
+persistent ID; renaming an object can change its ID.
+
+The share does not expose disk formatting, serialization, inhibition,
+owner or group changes, or link creation and reading. Notifications use
+the AmigaDOS fallback.
 
 
 ## 3. Preparations

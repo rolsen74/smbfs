@@ -116,7 +116,7 @@ multiply_64_by_32_to_64(const QUAD * const abcd,U32 ef,QUAD * abcdef)
 	abcdef->Low		= cdef.Low;
 	abcdef->High	= abef.Low + cdef.High;
 
-	return(abef.High);
+	return(abef.High + (abcdef->High < abef.Low));
 }
 
 /****************************************************************************/
@@ -128,7 +128,7 @@ U32
 divide_64_by_32(const QUAD * const dividend,U32 divisor,QUAD * quotient)
 {
 	QUAD dividend_cdef = (*dividend);
-	U32 dividend_ab = 0;
+	U64 dividend_ab = 0;
 	S32 i;
 
 	quotient->High = quotient->Low = 0;
@@ -174,7 +174,7 @@ divide_64_by_32(const QUAD * const dividend,U32 divisor,QUAD * quotient)
 		}
 	}
 
-	return(dividend_ab);
+	return((U32)dividend_ab);
 }
 
 /****************************************************************************/

@@ -74,6 +74,7 @@ typedef struct smba_connect_parameters
 {
 	char	server_ipname[64];
 	char	service[64];
+	/* Returned pointers borrow storage from the connected server. */
 	STR	server_name;
 	STR	client_name;
 	STR	username;
@@ -121,6 +122,7 @@ typedef struct dircache
 									 * SMB_COM_FIND.
 									 */
 	S32					num_entries_read;
+	S32					cache_base;
 									/* Total number of cache entries read
 									 * over multiple cache refill operations.
 									 */
@@ -131,7 +133,7 @@ typedef struct dircache
 	S32					cache_size;	/* number of entries available
 									 * for caching
 									 */
-	struct smb_dirent	cache[1];
+	struct smb_dirent	cache[];
 } dircache_t;
 
 typedef struct smba_server
@@ -190,7 +192,7 @@ S32 smba_open(smba_server_t *s, CONST_STR name, S32 writable, S32 truncate_file,
 void smba_close(smba_server_t *s, smba_file_t *f);
 S32 smba_read(smba_file_t *f, U8 *data, S32 len, const QUAD *const offset, S32 *error_ptr);
 S32 smba_write(smba_file_t *f, const U8 *data, S32 len, const QUAD *const offset, S32 *error_ptr);
-S32 smba_lockrec(smba_file_t *f, S32 offset, S32 len, S32 mode, S32 unlocked, S32 timeout, S32 *error_ptr);
+S32 smba_lockrec(smba_file_t *f, S64 offset, S64 len, S32 mode, S32 unlocked, S32 timeout, S32 *error_ptr);
 S32 smba_getattr(smba_file_t *f, smba_stat_t *data, S32 *error_ptr);
 S32 smba_setattr(smba_file_t *f, const smba_stat_t *data, const QUAD *const size, S32 *error_ptr);
 S32 smba_readdir(smba_file_t *f, S32 offs, S32 restart, PTR callback_data, smba_callback_t callback, S32 *eof_ptr, S32 *error_ptr);
@@ -199,7 +201,7 @@ S32 smba_mkdir(smba_file_t *dir, CONST_STR name, S32 *error_ptr);
 S32 smba_remove(smba_server_t *s, CONST_STR path, S32 *error_ptr);
 S32 smba_rmdir(smba_server_t *s, CONST_STR path, S32 *error_ptr);
 S32 smba_rename(smba_server_t *s, CONST_STR from, CONST_STR to, S32 *error_ptr);
-S32 smba_statfs(smba_server_t *s, S32 *bsize, S32 *blocks, S32 *bfree, S32 *error_ptr);
+S32 smba_statfs(smba_server_t *s, S32 *blocks, S32 *used, S32 *error_ptr);
 void smba_invalidate_all_inodes(smba_server_t *server);
 S32 smba_start(CONST_STR service, CONST_STR opt_workgroup, CONST_STR opt_username, CONST_STR opt_password, CONST_STR opt_clientname, CONST_STR opt_servername, S32 opt_cachesize, S32 opt_cache_tables, S32 opt_max_transmit, S32 opt_timeout, S32 opt_raw_smb, S32 opt_unicode, S32 opt_prefer_core_protocol, S32 opt_case_sensitive, S32 opt_session_setup_delay_unicode, S32 opt_write_behind, S32 opt_smb_request_write_threshold, S32 opt_smb_request_read_threshold, S32 opt_scatter_gather, S32 opt_tcp_no_delay, S32 opt_socket_receive_buffer_size, S32 opt_socket_send_buffer_size, S32 *error_ptr, S32 *smb_error_class_ptr, S32 *smb_error_ptr, smba_connect_parameters_t *smba_connect_par, smba_server_t **smba_server_ptr);
 S32 smba_get_dircache_size(struct smba_server *server);

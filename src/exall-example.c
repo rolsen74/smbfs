@@ -246,6 +246,9 @@ main(int argc,STR argv[])
 			break;
 		}
 
+		if (!more)
+			rc = RETURN_OK;
+
 		if (control->eac_Entries == 0)
 		{
 			/* ExAll failed normally with no entries. 'more' is usually FALSE. */
@@ -379,6 +382,7 @@ main(int argc,STR argv[])
 					 */
 					ExAllEnd(obj_lock, buffer, buffer_size, type, control);
 
+					rc = RETURN_OK;
 					more = FALSE;
 					break;
 				}

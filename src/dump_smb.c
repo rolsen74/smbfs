@@ -162,6 +162,9 @@ fill_header(const U8 * packet,S32 length,struct smb_header * header)
 	S32 num_bytes_read;
 	S32 offset = 0;
 	
+	if (length < 35)
+		return (-1);
+
 	memset(header,0,sizeof(*header));
 
 	header->raw_packet_size = length;
@@ -181,10 +184,16 @@ fill_header(const U8 * packet,S32 length,struct smb_header * header)
 	header->mid = next_data_word(packet,&offset);
 
 	header->num_parameter_words = next_data_byte(packet,&offset);
+	if (header->num_parameter_words * 2 > length - offset - 2)
+		return (-1);
+
 	header->parameter_offset = offset;
 	header->parameters = next_data_words(packet,header->num_parameter_words,&offset);
 
 	header->num_data_bytes = next_data_word(packet,&offset);
+	if (header->num_data_bytes > length - offset)
+		return (-1);
+
 	header->data_offset = offset;
 	header->data = next_data_bytes(packet,header->num_data_bytes,&offset);
 
@@ -4467,13 +4476,13 @@ dump_smb(CONST_STR file_name,S32 line_number,S32 is_raw_data,
 		}
 		else
 		{
-			if(length > 4 && memcmp(packet,"\xffSMB",4) == SAME)
+			if(packet != NULL && length >= 35 && memcmp(packet,"\xffSMB",4) == SAME)
 			{
 				struct smb_header header;
 				S32 num_bytes_read;
 				
 				num_bytes_read = fill_header(packet,length,&header);
-				if(num_bytes_read <= length)
+				if(num_bytes_read >= 0 && num_bytes_read <= length)
 				{
 					FPrintf(dump_smb_file,"---\n");
 					FPrintf(dump_smb_file,"%s:%ld\n",file_name,line_number);

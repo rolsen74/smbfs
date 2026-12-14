@@ -167,8 +167,11 @@ send_all(S32 fd, CONST_PTR _data, S32 len)
 
 		PROFILE_ON();
 
-		if(n < 0)
+		if(n <= 0)
 		{
+			if(n == 0)
+				errno = EPIPE;
+
 			result = -1;
 			break;
 		}
@@ -181,6 +184,60 @@ send_all(S32 fd, CONST_PTR _data, S32 len)
 	}
 
 	return(result);
+}
+
+/*****************************************************************************/
+
+/* A successful sendmsg() can leave part of either buffer unsent. */
+static S32
+send_frame(S32 sock_fd, CONST_PTR header, S32 header_length, CONST_PTR data, S32 data_length)
+{
+	struct msghdr msg;
+	struct iovec iov[2];
+	S32 result;
+	S32 sent;
+
+	memset(&msg, 0, sizeof(msg));
+
+	msg.msg_iov = iov;
+	msg.msg_iovlen = 2;
+
+	iov[0].iov_base = (PTR)header;
+	iov[0].iov_len = header_length;
+	iov[1].iov_base = (PTR)data;
+	iov[1].iov_len = data_length;
+
+	PROFILE_OFF();
+	result = sendmsg(sock_fd, &msg, 0);
+	PROFILE_ON();
+
+	if (result <= 0)
+	{
+		if (result == 0)
+			errno = EPIPE;
+
+		return -1;
+	}
+
+	if (result < header_length)
+	{
+		if (send_all(sock_fd, (const U8 *)header + result, header_length - result) < 0)
+			return -1;
+
+		sent = 0;
+	}
+	else
+	{
+		sent = result - header_length;
+	}
+
+	if (sent < data_length)
+	{
+		if (send_all(sock_fd, (const U8 *)data + sent, data_length - sent) < 0)
+			return -1;
+	}
+
+	return header_length + data_length;
 }
 
 /*****************************************************************************/
@@ -278,6 +335,13 @@ smb_discard_netbios_frames(struct smb_server *server, S32 sock_fd, S32 * error_p
 			D(("recv error = %ld", (*error_ptr)));
 			goto out;
 		}
+
+		if (result < netbios_session_payload_size)
+		{
+			(*error_ptr) = error_end_of_file;
+			result = -1;
+			goto out;
+		}
 	}
 
  out:
@@ -288,761 +352,311 @@ smb_discard_netbios_frames(struct smb_server *server, S32 sock_fd, S32 * error_p
 
 /*****************************************************************************/
 
-/* smb_receive_raw: The NetBIOS header is only stored if want_header != 0. */
+/* The caller can only consume a frame once all requested bytes are present. */
 static S32
-smb_receive_raw (
-	struct smb_server *	server,
-	S32					command,
-	S32					sock_fd,
-	U8 *		target,
-	S32					max_raw_length,
-	STR				input_payload,
-	S32					input_payload_size,
-	S32					want_header,
-	S32 *				error_ptr)
+receive_exact(S32 sock_fd, PTR target, S32 length, S32 *error_ptr)
 {
-	U8 netbios_session_buf[NETBIOS_HEADER_SIZE];
-	S32 netbios_session_payload_size = 0;
-	S32 len, result;
+	S32 result;
 
-	ASSERT( server != NULL );
-	ASSERT( error_ptr != NULL );
+	if (length == 0)
+		return 0;
 
-	PROFILE_PUSH("SMB receive raw header");
-
-	/* We need to read the NetBIOS session header before we can move
-	 * on and read the SMB data. Because the NetBIOS session header
-	 * may be a keepalive message or something else we can safely
-	 * ignore, we will retry reading the header until we get to the
-	 * point where it is safe to read the SMB data.
-	 */
-	while(TRUE)
+	result = receive_all(sock_fd, target, length);
+	if (result < 0)
 	{
-		server->rcls	= 0;
-		server->err		= 0;
-
-		PROFILE_PUSH("SMB receive raw header: receive_all()");
-
-		/* Read the NetBIOS session header (rfc-1002, section 4.3.1) */
-		result = receive_all (sock_fd, netbios_session_buf, NETBIOS_HEADER_SIZE);
-
-		PROFILE_POP("SMB receive raw header: receive_all()");
-
-		if (result < 0)
-		{
-			(*error_ptr) = errno;
-
-			D(("recv error = %ld", (*error_ptr)));
-
-			PROFILE_POP("SMB receive raw header");
-
-			goto out;
-		}
-
-		if (result < NETBIOS_HEADER_SIZE)
-		{
-			D(("expected %ld bytes, got %ld for the NetBIOS header", NETBIOS_HEADER_SIZE, result));
-
-			(*error_ptr) = error_end_of_file;
-
-			result = -1;
-
-			PROFILE_POP("SMB receive raw header");
-
-			goto out;
-		}
-
-		netbios_session_payload_size = (S32)smb_len(netbios_session_buf);
-		SHOWVALUE(netbios_session_payload_size);
-
-		#if defined(DUMP_SMB)
-		{
-			if(command != 0 && netbios_session_buf[0] != 0x00 && netbios_session_payload_size > 0)
-			{
-				U8 netbios_session_payload[256];
-
-				/* We only want to show what's in the first few
-				 * bytes of a session packet. Since we only support
-				 * two session packet types (session message and
-				 * session keep alive) we will abort processing
-				 * anyway so it doesn't matter if we ignore any
-				 * data beyond the first 256 bytes.
-				 */
-				if(netbios_session_payload_size > (S32)sizeof(netbios_session_payload))
-					netbios_session_payload_size = sizeof(netbios_session_payload);
-
-				result = receive_all (sock_fd, netbios_session_payload, netbios_session_payload_size);
-				if (result < 0)
-				{
-					(*error_ptr) = errno;
-
-					D(("recv error = %ld", (*error_ptr)));
-
-					PROFILE_POP("SMB receive raw header");
-
-					goto out;
-				}
-
-				if(result < netbios_session_payload_size)
-				{
-					D(("result (%ld) < %ld", result, netbios_session_payload_size));
-
-					(*error_ptr) = error_end_of_file;
-
-					result = -1;
-
-					PROFILE_POP("SMB receive raw header");
-
-					goto out;
-				}
-
-				dump_netbios_header(__FILE__,__LINE__,netbios_session_buf,netbios_session_payload,netbios_session_payload_size);
-			}
-			else
-			{
-				dump_netbios_header(__FILE__,__LINE__,netbios_session_buf,NULL,0);
-			}
-		}
-		#endif /* defined(DUMP_SMB) */
-
-		/* Is this a session keepalive message? If so,
-		 * read the next frame.
-		 */
-		if (netbios_session_buf[0] == 0x85)
-		{
-			SHOWMSG("Got SESSION KEEP ALIVE");
-			continue;
-		}
-		/* Is this a regular session message? This is what
-		 * we came for.
-		 */
-		else if (netbios_session_buf[0] == 0x00)
-		{
-			break;
-		}
-
-		/* Check the session type again, looking for
-		 * anything peculiar.
-		 */
-		switch (netbios_session_buf[0])
-		{
-			/* 0x00 == session message */
-			case 0x00:
-
-				/* This is what we came for. */
-				break;
-
-			/* 0x81 == session request */
-			/* 0x82 == positive session response */
-			/* 0x83 == negative session response */
-			/* 0x84 == retarget session response */
-			default:
-
-				/* The session setup may need to know about the
-				 * NetBIOS session response, but for any command
-				 * these message types are invalid.
-				 */
-				if(command != 0)
-				{
-					D(("Invalid session header type 0x%02lx", netbios_session_buf[0]));
-
-					(*error_ptr) = error_invalid_netbios_session;
-
-					result = -1;
-
-					PROFILE_POP("SMB receive raw header");
-
-					goto out;
-				}
-
-				/* Ignore this message type. */
-				break;
-		}
-
-		break;
+		(*error_ptr) = errno;
+		return -1;
 	}
 
-	PROFILE_POP("SMB receive raw header");
-
-	/* The length in the NetBIOS header is the raw data length (17 bits) */
-	len = netbios_session_payload_size;
-	if (len > max_raw_length)
+	if (result != length)
 	{
-		D(("Received length (%ld) > max_xmit (%ld)!", len, max_raw_length));
-
-		(*error_ptr) = error_message_exceeds_buffer_size;
-
-		result = -1;
-		goto out;
+		(*error_ptr) = error_end_of_file;
+		return -1;
 	}
 
-	/* Prepend the NetBIOS header to what is read? */
-	if (want_header)
-	{
-		ASSERT( target != NULL );
+	return 0;
+}
 
-		memcpy (target, netbios_session_buf, NETBIOS_HEADER_SIZE);
-		target += NETBIOS_HEADER_SIZE;
+/* smb is positioned after the four-byte NetBIOS header. */
+static S32
+smb_response_header(const U8 *smb, S32 length, S32 *header_length, S32 *error_ptr)
+{
+	S32 words_end;
+
+	if (length < 35)
+	{
+		(*error_ptr) = error_smb_message_too_short;
+		return -1;
 	}
 
-	/* This is an optimization for the SMB_COM_READ and SMB_COM_READ_ANDX
-	 * commands, which tries to avoid copying the received data twice. To
-	 * this end we receive the command response up to the point at which
-	 * the message header ends and the data returned by the server
-	 * begins. Then we read the data, storing it directly in the
-	 * receive buffer rather than in the packet buffer, from which
-	 * it would otherwise have to be retrieved later.
-	 *
-	 * Note that this optimization may still not take effect because the
-	 * amount of data expected to be received can be so small that it
-	 * may make little sense to break up reception into two separate
-	 * recv() calls.
-	 */
-	if(input_payload != NULL)
+	if (memcmp(smb, "\xffSMB", 4) != SAME)
 	{
-		/* Receive SMB message header and payload separately? */
-		if((U32)len > server->smb_read_threshold)
+		(*error_ptr) = error_smb_message_signature_missing;
+		return -1;
+	}
+
+	words_end = 33 + 2 * BVAL(smb, 32);
+	if (words_end > length - 2)
+	{
+		(*error_ptr) = error_smb_message_too_short;
+		return -1;
+	}
+
+	(*header_length) = words_end + 2;
+	return 0;
+}
+
+static S32
+smb_read_payload(const U8 *smb, S32 length, S32 header_length, S32 command,
+	S32 capacity, S32 *offset, S32 *count, S32 *reported_count, S32 *error_ptr)
+{
+	S32 byte_count;
+
+	(*offset) = header_length;
+	(*count) = 0;
+	(*reported_count) = 0;
+	byte_count = WVAL(smb, header_length - 2);
+
+	if (BVAL(smb, 4) != command)
+	{
+		(*error_ptr) = error_smb_message_invalid_command;
+		return -1;
+	}
+
+	/* A failed read can be returned with no parameter words or byte area. */
+	if (BVAL(smb, 5) != 0)
+		return 0;
+
+	if (command == SMBreadX)
+	{
+		if (BVAL(smb, 32) < 7)
 		{
-			S32 num_bytes_received = 0;
-
-			SHOWMSG("receiving SMB message and payload separately");
-
-			D(("input_payload=0x%08lx, payload_size=%ld", (U32)input_payload, input_payload_size));
-
-			if(command == SMBreadX)
-			{
-				S32 data_length;
-				S32 data_offset;
-
-				PROFILE_PUSH("SMBreadX");
-
-				/* We need to read the following data:
-				 *
-				 *  0:	32 bytes of SMB message header
-				 * 32:	 1 byte of word count
-				 * 33:	 1 byte of andxcommand
-				 * 34:	 1 byte of andxreserved
-				 * 35:	 2 bytes of andxoffset
-				 * 37:	 2 bytes of available
-				 * 39:	 2 bytes of datacompactionmode
-				 * 41:	 2 bytes of reserved
-				 * 43:	 2 bytes of datalength
-				 * 45:	 2 bytes of dataoffset
-				 * 47:	10 bytes of reserved
-				 * 57:	 2 bytes of bytecount
-				 *
-				 * This adds up to 59 bytes.
-				 */
-
-				D(("SMBreadX: reading the first %ld bytes", 59));
-
-				ASSERT( target != NULL );
-
-				result = receive_all (sock_fd, target, 59);
-				if (result < 0)
-				{
-					(*error_ptr) = errno;
-
-					D(("recv error = %ld", (*error_ptr)));
-
-					PROFILE_POP("SMBreadX");
-
-					goto out;
-				}
-
-				num_bytes_received += result;
-
-				ASSERT( num_bytes_received == 59 );
-
-				/* End of file reached? */
-				if(num_bytes_received < 59)
-				{
-					/* End of file */
-					SHOWMSG("EOF");
-
-					(*error_ptr) = error_end_of_file;
-
-					result = -1;
-
-					PROFILE_POP("SMBreadX");
-
-					goto out;
-				}
-
-				data_offset = WVAL(target, 45);
-
-				SHOWVALUE(data_offset);
-
-				/* Skip the padding bytes, if any. */
-				if(data_offset > 59)
-				{
-					D(("skipping %ld padding bytes", data_offset - 59));
-
-					result = receive_all (sock_fd, target + 59, data_offset - 59);
-					if (result < 0)
-					{
-						(*error_ptr) = errno;
-
-						D(("recv error = %ld", (*error_ptr)));
-
-						PROFILE_POP("SMBreadX");
-
-						goto out;
-					}
-
-					/* End of file reached? */
-					if(result < data_offset - 59)
-					{
-						/* End of file */
-						SHOWMSG("EOF");
-
-						(*error_ptr) = error_end_of_file;
-
-						result = -1;
-
-						PROFILE_POP("SMBreadX");
-
-						goto out;
-					}
-
-					num_bytes_received += result;
-				}
-
-				data_length = WVAL(target, 43);
-
-				SHOWVALUE(data_length);
-
-				ASSERT( data_length <= input_payload_size );
-
-				result = receive_all (sock_fd, input_payload, data_length);
-				if (result < 0)
-				{
-					(*error_ptr) = errno;
-
-					D(("recv error = %ld", (*error_ptr)));
-
-					PROFILE_POP("SMBreadX");
-
-					goto out;
-				}
-
-				if(result < data_length)
-				{
-					/* End of file */
-					SHOWMSG("EOF");
-
-					(*error_ptr) = error_end_of_file;
-
-					result = -1;
-
-					PROFILE_POP("SMBreadX");
-
-					goto out;
-				}
-
-				num_bytes_received += result;
-
-				/* This should never happen, but then we better make sure to
-				 * read the entire message.
-				 */
-				if(num_bytes_received < len)
-				{
-					D(("reading the remaining %ld bytes; this should never happen", len - num_bytes_received ));
-
-					result = receive_all (sock_fd, &target[num_bytes_received], len - num_bytes_received);
-					if (result < 0)
-					{
-						(*error_ptr) = errno;
-
-						D(("recv error = %ld", (*error_ptr)));
-
-						PROFILE_POP("SMBreadX");
-
-						goto out;
-					}
-
-					if(result < len - num_bytes_received)
-					{
-						/* End of file */
-						SHOWMSG("EOF");
-
-						(*error_ptr) = error_end_of_file;
-
-						result = -1;
-
-						PROFILE_POP("SMBreadX");
-
-						goto out;
-					}
-				}
-
-				PROFILE_POP("SMBreadX");
-			}
-			else
-			{
-				S32 count_of_bytes_returned;
-				S32 count_of_bytes_to_read;
-				S32 buffer_format;
-
-				PROFILE_PUSH("SMBread");
-
-				ASSERT( command == SMBread );
-
-				/* We need to read the following data:
-				 *
-				 *  0:	32 bytes of SMB message header
-				 * 32:	 1 byte of word count
-				 * 33:	 2 bytes of 'count of bytes returned' (1 word)
-				 * 35:	 8 bytes of reserved data (4 words)
-				 * 43:	 2 bytes of 'byte count' (1 word)
-				 * 45:	 1 byte of 'buffer format'
-				 * 46:	 2 bytes of 'count of bytes to read' (1 word).
-				 *
-				 * This adds up to 48 bytes.
-				 */
-
-				D(("SMBread: reading the first %ld bytes", 48));
-
-				ASSERT( target != NULL );
-
-				result = receive_all (sock_fd, target, 48);
-				if (result < 0)
-				{
-					(*error_ptr) = errno;
-
-					D(("recv error = %ld", (*error_ptr)));
-
-					PROFILE_POP("SMBread");
-
-					goto out;
-				}
-
-				num_bytes_received += result;
-
-				ASSERT( num_bytes_received == 48 );
-
-				/* End of file reached? */
-				if(num_bytes_received < 48)
-				{
-					/* End of file */
-					SHOWMSG("EOF");
-
-					(*error_ptr) = error_end_of_file;
-
-					result = -1;
-
-					PROFILE_POP("SMBread");
-
-					goto out;
-				}
-
-				/* So we read the header. Now we need to figure out if the
-				 * data is in the expected format, and how many bytes are
-				 * waiting to be read.
-				 */
-
-				/* The buffer format must be 1. */
-				buffer_format = BVAL(target, 45);
-
-				D(("buffer format = %ld, should be %ld", buffer_format, 1));
-
-				if(buffer_format != 1)
-				{
-					D(("buffer format %ld not supported", buffer_format));
-
-					(*error_ptr) = error_invalid_buffer_format;
-
-					result = -1;
-
-					PROFILE_POP("SMBread");
-
-					goto out;
-				}
-
-				count_of_bytes_returned = WVAL(target, 33);
-				count_of_bytes_to_read = WVAL(target, 46);
-
-				/* That should never be more data than the read buffer may hold. */
-				ASSERT( count_of_bytes_to_read <= input_payload_size );
-				ASSERT( count_of_bytes_to_read <= count_of_bytes_returned );
-				ASSERT( count_of_bytes_returned <= input_payload_size );
-
-				D(("count of bytes to read = %ld, should be <= %ld", count_of_bytes_to_read, input_payload_size));
-
-				if(count_of_bytes_returned > input_payload_size)
-				{
-					SHOWMSG("this is too much data");
-
-					(*error_ptr) = error_message_exceeds_buffer_size;
-
-					result = -1;
-
-					PROFILE_POP("SMBread");
-
-					goto out;
-				}
-
-				result = receive_all (sock_fd, input_payload, count_of_bytes_to_read);
-				if (result < 0)
-				{
-					(*error_ptr) = errno;
-
-					D(("recv error = %ld", (*error_ptr)));
-
-					PROFILE_POP("SMBread");
-
-					goto out;
-				}
-
-				if(result < count_of_bytes_to_read)
-				{
-					/* End of file */
-					SHOWMSG("EOF");
-
-					(*error_ptr) = error_end_of_file;
-
-					result = -1;
-
-					PROFILE_POP("SMBread");
-
-					goto out;
-				}
-
-				num_bytes_received += result;
-
-				ASSERT( count_of_bytes_to_read == count_of_bytes_returned );
-
-				if(count_of_bytes_to_read < count_of_bytes_returned)
-				{
-					D(("fewer data available than should be delivered; setting the remainder (%ld bytes) to 0.", count_of_bytes_returned - count_of_bytes_to_read));
-
-					memset(&input_payload[count_of_bytes_to_read],0,count_of_bytes_returned - count_of_bytes_to_read);
-				}
-
-				/* This should never happen, but then we better make sure to
-				 * read the entire message.
-				 */
-				if(num_bytes_received < len)
-				{
-					D(("reading the remaining %ld bytes; this should never happen", len - num_bytes_received ));
-
-					result = receive_all (sock_fd, &target[num_bytes_received], len - num_bytes_received);
-					if (result < 0)
-					{
-						(*error_ptr) = errno;
-
-						D(("recv error = %ld", (*error_ptr)));
-
-						PROFILE_POP("SMBread");
-
-						goto out;
-					}
-
-					if(result < len - num_bytes_received)
-					{
-						/* End of file */
-						SHOWMSG("EOF");
-
-						(*error_ptr) = error_end_of_file;
-
-						result = -1;
-
-						PROFILE_POP("SMBread");
-
-						goto out;
-					}
-				}
-
-				#if defined(DUMP_SMB)
-				{
-					/* If want_header==0 then this is the data returned by SMB_COM_READ_RAW. */
-					dump_smb(__FILE__,__LINE__,!want_header,target,48,smb_packet_to_consumer,server->max_recv);
-
-					if(buffer_format == 1)
-						dump_smb(__FILE__,__LINE__,!want_header,input_payload,num_bytes_received - 48,smb_packet_to_consumer,server->max_recv);
-
-					if(num_bytes_received < len && result > 0)
-						dump_smb(__FILE__,__LINE__,!want_header,&target[num_bytes_received],result,smb_packet_to_consumer,server->max_recv);
-				}
-				#endif /* defined(DUMP_SMB) */
-
-				PROFILE_POP("SMBread");
-			}
-
-			result = num_bytes_received;
+			(*error_ptr) = error_smb_message_invalid_word_count;
+			return -1;
 		}
-		/* No, read both as a single chunk through recv() and pick
-		 * the SMB message header and its payload apart later. This
-		 * is intended to improve small read operation performance
-		 * for which two separate recv() operations may introduce
-		 * additional delays in processing.
-		 */
-		else
+
+		if (BVAL(smb, 32) >= 8 && WVAL(smb, 47) != 0)
 		{
-			PROFILE_PUSH("SMB read full");
-
-			SHOWMSG("receiving SMB message and payload in one chunk");
-
-			ASSERT( target != NULL );
-
-			result = receive_all (sock_fd, target, len);
-			if (result < 0)
-			{
-				(*error_ptr) = errno;
-
-				D(("recv error = %ld", (*error_ptr)));
-
-				PROFILE_POP("SMB read full");
-
-				goto out;
-			}
-
-			if(result < len)
-			{
-				/* End of file */
-				SHOWMSG("EOF");
-
-				(*error_ptr) = error_end_of_file;
-
-				result = -1;
-
-				PROFILE_POP("SMB read full");
-
-				goto out;
-			}
-
-			#if defined(DUMP_SMB)
-			{
-				/* If want_header==0 then this is the data returned by SMB_COM_READ_RAW. */
-				dump_smb(__FILE__,__LINE__,!want_header,target,result,smb_packet_to_consumer,server->max_recv);
-			}
-			#endif /* defined(DUMP_SMB) */
-
-			if(command == SMBreadX)
-			{
-				S32 data_length;
-				S32 data_offset;
-
-				data_offset = WVAL(target, 45);
-				SHOWVALUE(data_offset);
-
-				data_length = WVAL(target, 43);
-				SHOWVALUE(data_length);
-
-				ASSERT( data_offset < len );
-				ASSERT( data_offset + data_length <= len );
-				ASSERT( data_length <= input_payload_size );
-
-				memcpy(input_payload, &target[data_offset], data_length);
-			}
-			else
-			{
-				S32 count_of_bytes_returned;
-				S32 count_of_bytes_to_read;
-				S32 buffer_format;
-
-				ASSERT( command == SMBread );
-
-				/* The buffer format must be 1. */
-				buffer_format = BVAL(target, 45);
-
-				D(("buffer format = %ld, should be %ld", buffer_format, 1));
-
-				if(buffer_format != 1)
-				{
-					D(("buffer format %ld not supported", buffer_format));
-
-					(*error_ptr) = error_invalid_buffer_format;
-
-					result = -1;
-
-					PROFILE_POP("SMB read full");
-
-					goto out;
-				}
-
-				count_of_bytes_returned = WVAL(target, 33);
-				count_of_bytes_to_read = WVAL(target, 46);
-
-				/* That should never be more data than the read buffer may hold. */
-				ASSERT( count_of_bytes_to_read <= input_payload_size );
-				ASSERT( count_of_bytes_to_read <= count_of_bytes_returned );
-				ASSERT( count_of_bytes_returned <= input_payload_size );
-
-				D(("count of bytes to read = %ld, should be <= %ld", count_of_bytes_to_read, input_payload_size));
-
-				if(count_of_bytes_returned > input_payload_size)
-				{
-					SHOWMSG("this is too much data");
-
-					(*error_ptr) = error_message_exceeds_buffer_size;
-
-					result = -1;
-
-					PROFILE_POP("SMB read full");
-
-					goto out;
-				}
-
-				memcpy(input_payload, &target[48], count_of_bytes_to_read);
-
-				ASSERT( count_of_bytes_to_read == count_of_bytes_returned );
-
-				if(count_of_bytes_to_read < count_of_bytes_returned)
-				{
-					D(("fewer data available than should be delivered; setting the remainder (%ld bytes) to 0.", count_of_bytes_returned - count_of_bytes_to_read));
-
-					memset(&input_payload[count_of_bytes_to_read],0,count_of_bytes_returned - count_of_bytes_to_read);
-				}
-			}
-
-			PROFILE_POP("SMB read full");
+			(*error_ptr) = error_data_exceeds_buffer_size;
+			return -1;
 		}
+
+		(*count) = WVAL(smb, 43);
+		(*reported_count) = (*count);
+		if ((*count) != 0)
+			(*offset) = WVAL(smb, 45);
 	}
 	else
 	{
-		PROFILE_PUSH("SMB read single buffer");
-
-		ASSERT( target != NULL );
-
-		result = receive_all (sock_fd, target, len);
-		if (result < 0)
+		/* The caller has already received the three-byte core read prefix. */
+		if (BVAL(smb, header_length) != 1)
 		{
-			(*error_ptr) = errno;
-
-			D(("recv error = %ld", (*error_ptr)));
-
-			PROFILE_POP("SMB read single buffer");
-
-			goto out;
+			(*error_ptr) = error_invalid_buffer_format;
+			return -1;
 		}
 
-		if(result < len)
+		(*offset) += 3;
+		(*count) = WVAL(smb, header_length + 1);
+		(*reported_count) = WVAL(smb, 33);
+		if ((*count) > (*reported_count) || (*count) > byte_count - 3)
 		{
-			/* End of file */
-			SHOWMSG("EOF");
-
-			(*error_ptr) = error_end_of_file;
-
-			result = -1;
-
-			PROFILE_POP("SMB read single buffer");
-
-			goto out;
+			(*error_ptr) = error_smb_message_invalid_byte_count;
+			return -1;
 		}
-
-		#if defined(DUMP_SMB)
-		{
-			/* If want_header==0 then this is the data returned by SMB_COM_READ_RAW. */
-			dump_smb(__FILE__,__LINE__,!want_header,target,result,smb_packet_to_consumer,server->max_recv);
-		}
-		#endif /* defined(DUMP_SMB) */
-
-		PROFILE_POP("SMB read single buffer");
 	}
 
- out:
+	if ((*reported_count) > capacity)
+	{
+		(*error_ptr) = error_data_exceeds_buffer_size;
+		return -1;
+	}
 
+	/* Large ReadX responses can exceed the range of the SMB ByteCount. */
+	if ((*offset) < header_length || (*offset) > length || (*count) > length - (*offset))
+	{
+		(*error_ptr) = error_smb_message_invalid_byte_count;
+		return -1;
+	}
+
+	return 0;
+}
+
+/* For a regular SMB frame, target_capacity includes the stored NetBIOS header.
+ * A raw read stores only the frame payload in its caller's buffer.
+ */
+static S32
+smb_receive_raw (
+	struct smb_server *server,
+	S32 command,
+	S32 sock_fd,
+	U8 *target,
+	S32 target_capacity,
+	PTR input_payload,
+	S32 input_payload_size,
+	S32 want_header,
+	S32 *error_ptr)
+{
+	U8 netbios_header[NETBIOS_HEADER_SIZE];
+	S32 header_length;
+	S32 bytes_in_target;
+	S32 data_offset = 0;
+	S32 data_count = 0;
+	S32 reported_count;
+	S32 split_read;
+	S32 length;
+	S32 result;
+
+	result = -1;
+	server->rcls = 0;
+	server->err = 0;
+
+	PROFILE_PUSH("SMB receive");
+
+	for (;;)
+	{
+		if (receive_exact(sock_fd, netbios_header, NETBIOS_HEADER_SIZE, error_ptr) < 0)
+			goto out;
+
+		length = smb_len(netbios_header);
+		if (netbios_header[0] != 0x85)
+			break;
+
+		if (length != 0)
+		{
+			(*error_ptr) = error_invalid_netbios_session;
+			goto out;
+		}
+	}
+
+	if (command < 0)
+	{
+		if (netbios_header[0] < 0x82 || netbios_header[0] > 0x84)
+		{
+			(*error_ptr) = error_invalid_netbios_session;
+			goto out;
+		}
+	}
+	else if (netbios_header[0] != 0x00)
+	{
+		(*error_ptr) = error_invalid_netbios_session;
+		goto out;
+	}
+
+	if (want_header)
+		target_capacity -= NETBIOS_HEADER_SIZE;
+
+	if (length > target_capacity)
+	{
+		(*error_ptr) = error_message_exceeds_buffer_size;
+		goto out;
+	}
+
+	if (want_header)
+	{
+		memcpy(target, netbios_header, NETBIOS_HEADER_SIZE);
+		target += NETBIOS_HEADER_SIZE;
+	}
+
+	split_read = want_header && command >= 0 && input_payload != NULL &&
+	             (U32)length > server->smb_read_threshold;
+	bytes_in_target = split_read && length >= 35 ? 33 : length;
+	if (receive_exact(sock_fd, target, bytes_in_target, error_ptr) < 0)
+		goto out;
+
+	if (want_header && command >= 0)
+	{
+		if (smb_response_header(target, length, &header_length, error_ptr) < 0)
+			goto out;
+
+		if (split_read)
+		{
+			if (receive_exact(sock_fd, target + bytes_in_target,
+			                  header_length - bytes_in_target, error_ptr) < 0)
+				goto out;
+
+			bytes_in_target = header_length;
+		}
+
+		if (WVAL(target, header_length - 2) > length - header_length)
+		{
+			(*error_ptr) = error_smb_message_invalid_byte_count;
+			goto out;
+		}
+
+		if (input_payload != NULL)
+		{
+			if (command == SMBread && BVAL(target, 4) == command && BVAL(target, 5) == 0)
+			{
+				if (BVAL(target, 32) != 5)
+				{
+					(*error_ptr) = error_smb_message_invalid_word_count;
+					goto out;
+				}
+
+				if (length - header_length < 3 || WVAL(target, header_length - 2) < 3)
+				{
+					(*error_ptr) = error_smb_message_invalid_byte_count;
+					goto out;
+				}
+
+				if (split_read)
+				{
+					if (receive_exact(sock_fd, target + bytes_in_target, 3, error_ptr) < 0)
+						goto out;
+
+					bytes_in_target += 3;
+				}
+			}
+
+			if (smb_read_payload(target, length, header_length, command, input_payload_size,
+			                     &data_offset, &data_count, &reported_count, error_ptr) < 0)
+				goto out;
+
+			if (split_read)
+			{
+				if (receive_exact(sock_fd, target + bytes_in_target,
+				                  data_offset - bytes_in_target, error_ptr) < 0 ||
+				    receive_exact(sock_fd, input_payload, data_count, error_ptr) < 0)
+					goto out;
+
+				bytes_in_target = data_offset + data_count;
+				if (receive_exact(sock_fd, target + bytes_in_target,
+				                  length - bytes_in_target, error_ptr) < 0)
+					goto out;
+			}
+			else if (data_count > 0)
+			{
+				memcpy(input_payload, target + data_offset, data_count);
+			}
+
+			if (reported_count > data_count)
+				memset((U8 *)input_payload + data_count, 0, reported_count - data_count);
+		}
+	}
+
+#if defined(DUMP_SMB)
+	dump_netbios_header(__FILE__, __LINE__, netbios_header,
+	                   command < 0 ? target : NULL, command < 0 ? length : 0);
+
+	/* A split read stores its command header and file data separately. */
+	if (split_read)
+	{
+		dump_smb(__FILE__, __LINE__, TRUE, target, data_offset,
+		         smb_packet_to_consumer, server->max_recv);
+		dump_smb(__FILE__, __LINE__, TRUE, input_payload, data_count,
+		         smb_packet_to_consumer, server->max_recv);
+	}
+	else
+	{
+		dump_smb(__FILE__, __LINE__, !want_header, target, length,
+		         smb_packet_to_consumer, server->max_recv);
+	}
+#endif
+
+	result = length;
+
+out:
+	PROFILE_POP("SMB receive");
 	return result;
 }
 
@@ -1053,242 +667,202 @@ smb_receive (
 	S32 sock_fd,
 	PTR input_payload,
 	S32 payload_size,
-	S32 * error_ptr)
+	S32 *error_ptr)
 {
-	U8 * packet = server->transmit_buffer;
+	U8 *packet = server->transmit_buffer;
 	S32 result;
 
-	ASSERT( error_ptr != NULL );
-	ASSERT( server->max_recv <= server->transmit_buffer_allocation_size );
+	result = smb_receive_raw(server, command, sock_fd, packet,
+	                         server->transmit_buffer_allocation_size,
+	                         input_payload, payload_size, TRUE, error_ptr);
 
-	result = smb_receive_raw (
-		server,
-		command,
-		sock_fd,
-		packet,
-		/* Note: Worst case, if the inbound data has to go into the buffer, with
-		 *       no separate payload buffer provided. This is a "workaround" for
-		 *       SMB_COM_READ_ANDX which can end up receiving the regular
-		 *       SMB message header plus 65535 bytes of payload data, which
-		 *       easily breaks the limit set by server->max_recv (which only
-		 *       accounts for the in-band reception limit, not the out-of-band
-		 *       limit if the "large readx" capability is in effect).
-		 *       ZZZ this merits another check in smb_receive_raw().
-		 */
-		server->transmit_buffer_allocation_size,
-		input_payload, payload_size,
-		/* We want the NetBIOS session service header */
-		TRUE,
-		error_ptr);
-
-	if (result < 0)
+	if (result >= 0 && command >= 0)
 	{
-		D(("receive error: %ld", (*error_ptr)));
-		goto out;
+		server->rcls = BVAL(packet, smb_rcls);
+		server->err = WVAL(packet, smb_err);
 	}
-
-	/* The caller is responsible for dealing with the error
-	 * information.
-	 */
-	server->rcls	= BVAL (packet, 9);
-	server->err		= WVAL (packet, 11);
-
- out:
 
 	return result;
 }
 
-/* smb_receive's preconditions also apply here. */
+/* A transaction is complete once its fragments cover each advertised byte. */
+static S32
+smb_copy_trans2_fragment(U8 *destination, U8 *coverage, S32 total,
+	const U8 *source, S32 bytes_start, S32 bytes_end, S32 displacement,
+	S32 offset, S32 count, S32 *received, S32 *furthest)
+{
+	S32 i;
+	U8 bit;
+
+	if (count == 0)
+		return 0;
+
+	if (displacement > total || count > total - displacement ||
+	    offset < bytes_start || offset > bytes_end || count > bytes_end - offset)
+		return -1;
+
+	for (i = displacement; i < displacement + count; i++)
+	{
+		bit = 1U << (i & 7);
+		if (coverage[i / 8] & bit)
+			return -1;
+
+		coverage[i / 8] |= bit;
+	}
+
+	memcpy(destination + displacement, source + offset, count);
+	(*received) += count;
+	if (displacement + count > (*furthest))
+		(*furthest) = displacement + count;
+
+	return 0;
+}
+
 static S32
 smb_receive_trans2 (
-	struct smb_server *	server,
-	S32					command,
-	S32					sock_fd,
-	S32 *				data_len_ptr,
-	S32 *				param_len_ptr,
-	U8 **				data_ptr,
-	U8 **				param_ptr,
-	S32 *				error_ptr)
+	struct smb_server *server,
+	S32 command,
+	S32 sock_fd,
+	S32 *data_len_ptr,
+	S32 *param_len_ptr,
+	U8 **data_ptr,
+	U8 **param_ptr,
+	S32 *error_ptr)
 {
 	U8 *inbuf = server->transmit_buffer;
-	S32 parameter_displacement;
-	S32 parameter_count;
-	S32 parameter_offset;
-	S32 data_displacement;
-	S32 data_count;
-	S32 data_offset;
-	S32 total_parameter_count;
-	S32 total_data_count;
-
-	S32 data_len;
-	S32 param_len;
 	U8 *data = NULL;
 	U8 *param = NULL;
+	U8 *coverage = NULL;
+	S32 data_len = 0;
+	S32 param_len = 0;
+	S32 data_end = 0;
+	S32 param_end = 0;
+	S32 previous_data = 0;
+	S32 previous_param = 0;
+	S32 coverage_data_size = 0;
+	S32 coverage_param_size;
+	S32 first = TRUE;
 	S32 total_data;
 	S32 total_param;
+	S32 byte_start;
+	S32 byte_end;
+	S32 word_count;
 	S32 result;
 
-	ASSERT( error_ptr != NULL );
-
-	/* Careful: any of the "pass by reference" parameters may be NULL. */
-	if(data_len_ptr != NULL)
+	if (data_len_ptr != NULL)
 		(*data_len_ptr) = 0;
 
-	if(param_len_ptr != NULL)
+	if (param_len_ptr != NULL)
 		(*param_len_ptr) = 0;
 
-	if(param_ptr != NULL)
-		(*param_ptr) = NULL;
-
-	if(data_ptr != NULL)
+	if (data_ptr != NULL)
 		(*data_ptr) = NULL;
 
-	result = smb_receive (server, command, sock_fd, NULL, 0, error_ptr);
-	if (result < 0)
-		goto out;
+	if (param_ptr != NULL)
+		(*param_ptr) = NULL;
 
-	/* Is an error condition set? The caller is responsible
-	 * for dealing with the error.
-	 */
-	if (server->rcls != 0)
-		goto out;
-
-	/* parse out the lengths */
-	total_data = WVAL (inbuf, smb_tdrcnt);
-	total_param = WVAL (inbuf, smb_tprcnt);
-
-	if ((total_data > server->max_recv) || (total_param > server->max_recv))
+	for (;;)
 	{
-		SHOWMSG("data/param too long");
-
-		(*error_ptr) = error_data_exceeds_buffer_size;
-
-		result = -1;
-		goto out;
-	}
-
-	/* Allocate it, but only if there is something to allocate
-	 * in the first place.
-	 */
-	if(total_data > 0)
-	{
-		data = malloc (total_data);
-		if (data == NULL)
-		{
-			SHOWMSG("could not alloc data area");
-
-			(*error_ptr) = ENOMEM;
-
-			result = -1;
-			goto out;
-		}
-	}
-
-	/* Allocate it, but only if there is something to allocate
-	 * in the first place.
-	 */
-	if(total_param > 0)
-	{
-		param = malloc(total_param);
-		if (param == NULL)
-		{
-			SHOWMSG("could not alloc param area");
-
-			(*error_ptr) = ENOMEM;
-
-			result = -1;
-			goto out;
-		}
-	}
-
-	D(("total_data/total_param: %ld/%ld", total_data, total_param));
-
-	param_len = 0;
-	data_len = 0;
-
-	while (TRUE)
-	{
-		parameter_displacement = WVAL (inbuf, smb_prdisp);
-		parameter_count = WVAL (inbuf, smb_prcnt);
-		parameter_offset = WVAL (inbuf, smb_proff);
-
-		data_displacement = WVAL (inbuf, smb_drdisp);
-		data_count = WVAL (inbuf, smb_drcnt);
-		data_offset = WVAL (inbuf, smb_droff);
-
-		total_parameter_count = WVAL (inbuf, smb_tprcnt);
-		total_data_count = WVAL (inbuf, smb_tdrcnt);
-
-		if (parameter_displacement + parameter_count > total_param)
-		{
-			SHOWMSG("invalid parameters");
-
-			(*error_ptr) = error_invalid_parameter_size;
-
-			result = -1;
-			goto out;
-		}
-
-		if(param != NULL)
-			memcpy (param + parameter_displacement, smb_base (inbuf) + parameter_offset, parameter_count);
-
-		param_len += parameter_count;
-
-		if (data_displacement + data_count > total_data)
-		{
-			SHOWMSG("invalid data block");
-
-			(*error_ptr) = error_invalid_parameter_size;
-
-			result = -1;
-			goto out;
-		}
-
-		if(data != NULL)
-			memcpy (data + data_displacement, smb_base (inbuf) + data_offset, data_count);
-
-		data_len += data_count;
-
-		D(("data count/parameter count: %ld/%ld", data_count, parameter_count));
-
-		/* parse out the total lengths again - they can shrink! */
-		if (total_data_count > total_data || total_parameter_count > total_param)
-		{
-			SHOWMSG("data/params grew!");
-
-			(*error_ptr) = error_data_exceeds_buffer_size;
-
-			result = -1;
-			goto out;
-		}
-
-		total_data = total_data_count;
-		total_param = total_parameter_count;
-
-		if (total_data <= data_len && total_param <= param_len)
-			break;
-
-		result = smb_receive (server, command, sock_fd, NULL, 0, error_ptr);
+		result = smb_receive(server, command, sock_fd, NULL, 0, error_ptr);
 		if (result < 0)
 			goto out;
+
+		result = -1;
+		if (BVAL(inbuf, smb_com) != command)
+		{
+			(*error_ptr) = error_smb_message_invalid_command;
+			goto out;
+		}
 
 		if (server->rcls != 0)
 		{
 			(*error_ptr) = error_check_smb_error;
-
-			result = -1;
 			goto out;
 		}
+
+		word_count = BVAL(inbuf, smb_wct);
+		if (word_count < 10 || BVAL(inbuf, smb_vwv9) > word_count - 10)
+		{
+			(*error_ptr) = error_smb_message_invalid_word_count;
+			goto out;
+		}
+
+		byte_start = 35 + 2 * word_count;
+		byte_end = byte_start + WVAL(smb_base(inbuf), byte_start - 2);
+
+		total_data = WVAL(inbuf, smb_tdrcnt);
+		total_param = WVAL(inbuf, smb_tprcnt);
+
+		if (first)
+		{
+			if (total_data > server->max_recv || total_param > server->max_recv)
+			{
+				(*error_ptr) = error_data_exceeds_buffer_size;
+				goto out;
+			}
+
+			coverage_data_size = (total_data + 7) / 8;
+			coverage_param_size = (total_param + 7) / 8;
+
+			if (total_data > 0)
+				data = malloc(total_data);
+
+			if (total_param > 0)
+				param = malloc(total_param);
+
+			if (coverage_data_size + coverage_param_size > 0)
+				coverage = calloc(coverage_data_size + coverage_param_size, 1);
+
+			if ((total_data > 0 && data == NULL) ||
+			    (total_param > 0 && param == NULL) ||
+			    (coverage_data_size + coverage_param_size > 0 && coverage == NULL))
+			{
+				(*error_ptr) = ENOMEM;
+				goto out;
+			}
+		}
+		/* A later fragment may lower the advertised totals. */
+		else if (total_data > previous_data || total_param > previous_param ||
+		         total_data < data_end || total_param < param_end)
+		{
+			(*error_ptr) = error_invalid_parameter_size;
+			goto out;
+		}
+
+		if (smb_copy_trans2_fragment(data, coverage, total_data, smb_base(inbuf), byte_start,
+		        byte_end, WVAL(inbuf, smb_drdisp), WVAL(inbuf, smb_droff),
+		        WVAL(inbuf, smb_drcnt), &data_len, &data_end) < 0 ||
+		    smb_copy_trans2_fragment(param, coverage != NULL ? coverage + coverage_data_size : NULL,
+		        total_param, smb_base(inbuf), byte_start, byte_end, WVAL(inbuf, smb_prdisp),
+		        WVAL(inbuf, smb_proff), WVAL(inbuf, smb_prcnt), &param_len, &param_end) < 0)
+		{
+			(*error_ptr) = error_invalid_parameter_size;
+			goto out;
+		}
+
+		if (data_len == total_data && param_len == total_param)
+			break;
+
+		if (WVAL(inbuf, smb_drcnt) == 0 && WVAL(inbuf, smb_prcnt) == 0 &&
+		    (first || (total_data == previous_data && total_param == previous_param)))
+		{
+			(*error_ptr) = error_invalid_parameter_size;
+			goto out;
+		}
+
+		first = FALSE;
+		previous_data = total_data;
+		previous_param = total_param;
 	}
 
-	if(param_ptr != NULL && param_len_ptr != NULL)
+	if (param_ptr != NULL && param_len_ptr != NULL)
 	{
 		(*param_ptr) = param;
 		(*param_len_ptr) = param_len;
 		param = NULL;
 	}
 
-	if(data_ptr != NULL && data_len_ptr != NULL)
+	if (data_ptr != NULL && data_len_ptr != NULL)
 	{
 		(*data_ptr) = data;
 		(*data_len_ptr) = data_len;
@@ -1297,13 +871,10 @@ smb_receive_trans2 (
 
 	result = 0;
 
- out:
-
-	if(param != NULL)
-		free (param);
-
-	if(data != NULL)
-		free(data);
+out:
+	free(coverage);
+	free(param);
+	free(data);
 
 	return result;
 }
@@ -1388,81 +959,52 @@ smb_connect (struct smb_server *server, S32 * error_ptr)
 
 		tv.tv_sec = server->timeout;
 
-		/* Try to establish the connection and don't hang around until
-		 * it either succeeds or fails.
-		 */
-		connect (server->mount_data.fd, (struct sockaddr *)&server->mount_data.addr, sizeof(struct sockaddr_in));
-
-		D(("will wait for up to %ld seconds for connection attempt to succeed",server->timeout));
-
-		/* Wait for the connection status to change (success/failure), or until
-		 * the timeout has elapsed.
-		 */
-		result = WaitSelect(server->mount_data.fd+1, NULL, &write_fds, NULL, &tv, NULL);
-
-		/* Connection status is known? */
-		if (result == 1)
+		result = connect(server->mount_data.fd, (struct sockaddr *)&server->mount_data.addr, sizeof(struct sockaddr_in));
+		if (result < 0)
 		{
-			socklen_t len;
-			S32 error;
-
-			error = 0;
-			len = sizeof(error);
-
-			/* Check if it failed or succeeded. */
-			if(getsockopt(server->mount_data.fd,SOL_SOCKET,SO_ERROR,&error,&len) == 0)
+			(*error_ptr) = errno;
+			if ((*error_ptr) == EINPROGRESS || (*error_ptr) == EWOULDBLOCK || (*error_ptr) == EALREADY)
 			{
-				/* Connection established? */
-				if(error == 0)
+				result = WaitSelect(server->mount_data.fd + 1, NULL, &write_fds, NULL, &tv, NULL);
+				if (result > 0)
 				{
-					result = 0;
+					socklen_t len;
+					S32 error;
+
+					len = sizeof(error);
+					result = getsockopt(server->mount_data.fd, SOL_SOCKET, SO_ERROR, &error, &len);
+					if (result < 0)
+					{
+						(*error_ptr) = errno;
+					}
+					else if (error != 0)
+					{
+						(*error_ptr) = error;
+						result = -1;
+					}
 				}
-				/* Connection could not be made. */
 				else
 				{
-					D(("connection could not be established (error=%ld)",errno));
-
-					(*error_ptr) = errno;
-
+					(*error_ptr) = result == 0 ? EWOULDBLOCK : errno;
 					result = -1;
 				}
 			}
-			/* Well, that could happen, too. */
-			else
-			{
-				D(("connection could not be established (error=%ld)",errno));
-
-				(*error_ptr) = errno;
-				result = -1;
-			}
 		}
-		/* Connection attempt timed out? */
-		else if (result == 0)
-		{
-			SHOWMSG("connection could not be established (timeout)");
 
-			(*error_ptr) = EWOULDBLOCK;
+		non_blocking_io = FALSE;
+		if (IoctlSocket(server->mount_data.fd, FIONBIO, &non_blocking_io) < 0 && result >= 0)
+		{
+			(*error_ptr) = errno;
 			result = -1;
 		}
-		/* Well, that could happen, too. */
-		else /* if (result < 0) */
-		{
-			D(("connection could not be established (error=%ld)",errno));
 
-			(*error_ptr) = errno;
-		}
-
-		/* Switch the socket back into blocking mode. */
-		non_blocking_io = FALSE;
-		IoctlSocket(server->mount_data.fd, FIONBIO, &non_blocking_io);
-
-		if(result < 0)
+		if (result < 0)
 		{
 			server->state = CONN_INVALID;
-
 			SHOWMSG("connection is invalid.");
 			goto out;
 		}
+
 	}
 	/* Wait almost indefinitely for the connection to
 	 * be made.
@@ -1700,34 +1242,10 @@ smb_request (
 		 */
 		else
 		{
-			struct msghdr msg;
-			struct iovec iov[2];
-
-			D(("using sendmsg() for %ld+%ld = %ld bytes", len, payload_size, len+payload_size));
-
-			memset(&msg,0,sizeof(msg));
-
-			msg.msg_iov		= iov;
-			msg.msg_iovlen	= 2;
-
-			iov[0].iov_base	= buffer;
-			iov[0].iov_len	= len;
-
-			iov[1].iov_base	= (PTR)output_payload;
-			iov[1].iov_len	= payload_size;
-
-			PROFILE_OFF();
-
-			result = sendmsg (sock_fd, &msg, 0);
-
-			PROFILE_ON();
-
+			result = send_frame(sock_fd, buffer, len, output_payload, payload_size);
 			if (result < 0)
 			{
-				D(("sendmsg() for %ld+%ld bytes failed (errno=%ld)", len, payload_size, errno));
-
 				(*error_ptr) = errno;
-
 				goto out;
 			}
 		}
@@ -1745,7 +1263,11 @@ smb_request (
 		}
 	}
 
-	result = smb_receive (server, command, sock_fd, input_payload, payload_size, error_ptr);
+	/* The session service handshake and SMB_COM_CREATE_DIRECTORY have
+	 * different frame types even though the request passes command zero.
+	 */
+	result = smb_receive (server, buffer[0] == 0x81 ? -1 : command,
+	                      sock_fd, input_payload, payload_size, error_ptr);
 
  out:
 
@@ -1944,34 +1466,10 @@ smb_request_write_raw (struct smb_server *server, const U8 * source, S32 length,
 	 */
 	else
 	{
-		struct msghdr msg;
-		struct iovec iov[2];
-
-		D(("using sendmsg() for %ld+%ld = %ld bytes", NETBIOS_HEADER_SIZE, length, NETBIOS_HEADER_SIZE+length));
-
-		memset(&msg,0,sizeof(msg));
-
-		msg.msg_iov		= iov;
-		msg.msg_iovlen	= 2;
-
-		iov[0].iov_base	= nb_header;
-		iov[0].iov_len	= NETBIOS_HEADER_SIZE;
-
-		iov[1].iov_base	= (PTR)source;
-		iov[1].iov_len	= length;
-
-		PROFILE_OFF();
-
-		result = sendmsg (sock_fd, &msg, 0);
-
-		PROFILE_ON();
-
+		result = send_frame(sock_fd, nb_header, NETBIOS_HEADER_SIZE, source, length);
 		if (result < 0)
 		{
-			D(("sendmsg() for %ld+%ld bytes failed (errno=%ld)", NETBIOS_HEADER_SIZE, length, errno));
-
 			(*error_ptr) = errno;
-
 			goto out;
 		}
 	}
@@ -1979,7 +1477,7 @@ smb_request_write_raw (struct smb_server *server, const U8 * source, S32 length,
 	/* Wait for the server to respond. */
 	if(!server->write_behind)
 	{
-		result = smb_receive (server, SMBwritebraw, sock_fd, NULL, 0, error_ptr);
+		result = smb_receive (server, SMBwritec, sock_fd, NULL, 0, error_ptr);
 		if(result < 0)
 			goto out;
 	}

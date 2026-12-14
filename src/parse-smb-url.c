@@ -66,6 +66,8 @@ free_smb_url_args(struct smb_url_args *args)
 
 		if(args->path != NULL)
 			free(args->path);
+
+		free(args);
 	}
 }
 
@@ -144,21 +146,25 @@ hex_to_dec(S32 c)
 /* Scan a string for URI escape sequences, replacing them with the
  * decoded octet value in place. Replacing the encoded sequence will
  * cause the string to become shorter. The resulting string will
- * be NUL-terminated.
+ * be NUL-terminated. Return FALSE if an escape would introduce a NUL
+ * or a character which the caller uses as a component separator.
  */
-static void
-replace_escape_sequences(STR s, size_t len)
+static BOOL
+replace_escape_sequences(STR s, size_t len, CONST_STR separators)
 {
-	size_t i, j, n;
+	size_t i, j;
 	S32 c;
 
-	for(i = j = n = 0 ; i < len ; i++, j++)
+	for(i = j = 0 ; i < len ; i++, j++)
 	{
 		c = s[i];
 
 		if(c == '%' && i+2 < len && is_hex(s[i+1]) && is_hex(s[i+2]))
 		{
 			c = 16 * hex_to_dec(s[i+1]) + hex_to_dec(s[i+2]);
+
+			if(c == '\0' || (separators != NULL && strchr(separators, c) != NULL))
+				return(FALSE);
 
 			i += 2;
 
@@ -171,6 +177,8 @@ replace_escape_sequences(STR s, size_t len)
 	}
 
 	s[j] = '\0';
+
+	return(TRUE);
 }
 
 /****************************************************************************/
@@ -205,7 +213,7 @@ could_be_smb_url(CONST_STR arg)
 struct smb_url_args *
 parse_smb_url_args(CONST_STR arg)
 {
-	size_t len = strlen(arg);
+	size_t len;
 
 	size_t domain_start = 0;
 	size_t domain_end = 0;
@@ -229,7 +237,7 @@ parse_smb_url_args(CONST_STR arg)
 	ENTER();
 
 	/* This should be an SMB url to begin with. */
-	if(len <= 6 || !could_be_smb_url(arg))
+	if(!could_be_smb_url(arg) || (len = strlen(arg)) <= 6)
 	{
 		SHOWMSG("not a valid SMB url");
 		goto out;
@@ -248,7 +256,7 @@ parse_smb_url_args(CONST_STR arg)
 	 * which separates this optional part from the
 	 * server name.
 	 */
-	for(i = 0 ; i < len ; i++)
+	for(i = 0 ; i < len && arg[i] != '/' && arg[i] != '?' ; i++)
 	{
 		if(arg[i] == '@')
 		{
@@ -306,7 +314,7 @@ parse_smb_url_args(CONST_STR arg)
 	 */
 	for(i = server_start ; i <= len ; i++)
 	{
-		if(i == len || arg[i] == '/' || arg[i] == ':')
+		if(i == len || arg[i] == '/' || arg[i] == ':' || arg[i] == '?')
 		{
 			server_end = i;
 
@@ -345,7 +353,7 @@ parse_smb_url_args(CONST_STR arg)
 				 * without the share name, so we prefer that
 				 * instead.
 				 */
-				else
+				else if(arg[i] == '/')
 				{
 					share_start = i+1;
 				}
@@ -401,7 +409,8 @@ parse_smb_url_args(CONST_STR arg)
 			goto out;
 		}
 
-		replace_escape_sequences(smb_url_args->domain, domain_end - domain_start);
+		if(!replace_escape_sequences(smb_url_args->domain, domain_end - domain_start, NULL))
+			goto out;
 
 		D(("domain: '%s'", smb_url_args->domain));
 	}
@@ -419,7 +428,8 @@ parse_smb_url_args(CONST_STR arg)
 			goto out;
 		}
 
-		replace_escape_sequences(smb_url_args->username, username_end - username_start);
+		if(!replace_escape_sequences(smb_url_args->username, username_end - username_start, NULL))
+			goto out;
 
 		D(("username: '%s'", smb_url_args->username));
 	}
@@ -437,7 +447,8 @@ parse_smb_url_args(CONST_STR arg)
 			goto out;
 		}
 
-		replace_escape_sequences(smb_url_args->password, password_end - password_start);
+		if(!replace_escape_sequences(smb_url_args->password, password_end - password_start, NULL))
+			goto out;
 
 		D(("password: ..."));
 	}
@@ -455,7 +466,8 @@ parse_smb_url_args(CONST_STR arg)
 			goto out;
 		}
 
-		replace_escape_sequences(smb_url_args->server, server_end - server_start);
+		if(!replace_escape_sequences(smb_url_args->server, server_end - server_start, "/:"))
+			goto out;
 
 		D(("server: '%s'", smb_url_args->server));
 	}
@@ -473,7 +485,8 @@ parse_smb_url_args(CONST_STR arg)
 			goto out;
 		}
 
-		replace_escape_sequences(smb_url_args->port, port_end - port_start);
+		if(!replace_escape_sequences(smb_url_args->port, port_end - port_start, "/"))
+			goto out;
 
 		D(("port: '%s'", smb_url_args->port));
 	}
@@ -491,7 +504,8 @@ parse_smb_url_args(CONST_STR arg)
 			goto out;
 		}
 
-		replace_escape_sequences(smb_url_args->share, share_end - share_start);
+		if(!replace_escape_sequences(smb_url_args->share, share_end - share_start, "/"))
+			goto out;
 
 		D(("share: '%s'", smb_url_args->share));
 	}
@@ -509,7 +523,8 @@ parse_smb_url_args(CONST_STR arg)
 			goto out;
 		}
 
-		replace_escape_sequences(smb_url_args->path, path_end - path_start);
+		if(!replace_escape_sequences(smb_url_args->path, path_end - path_start, NULL))
+			goto out;
 
 		D(("path: '%s'", smb_url_args->path));
 	}

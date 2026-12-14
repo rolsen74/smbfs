@@ -7,8 +7,8 @@ CC ?= ppc-amigaos-gcc
 
 CFLAGS ?= -O2 -g -Wall -Wextra
 SMBFS_CPPFLAGS = -Isrc -Isrc/include -DNDEBUG
-SOURCES = main.c assert.c cp437.c cp850.c crypt.c dump_smb.c parse-smb-url.c \
-          proc.c quad_math.c smb_abstraction.c sock.c splay.c
+SOURCES = main.c assert.c cp437.c cp850.c crypt.c dump_smb.c filesystem_vectors.c \
+          parse-smb-url.c proc.c quad_math.c smb_abstraction.c sock.c splay.c
 OBJECTS = $(SOURCES:%.c=obj/%.o)
 BUILD_RULES := $(lastword $(MAKEFILE_LIST))
 

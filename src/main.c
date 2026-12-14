@@ -49,6 +49,7 @@
  */
 
 #include "smbfs.h"
+#include "filesystem_vectors.h"
 
 /****************************************************************************/
 
@@ -192,7 +193,7 @@ struct LockNode
 				   * lock that it did not create.
 				   */
 
-	struct FileLock ln_FileLock;
+	struct Lock * ln_FileLock;
 	/* The AmigaDOS file lock which this
 	 * data structure is associated with.
 	 */
@@ -354,6 +355,7 @@ static BOOL				DeviceNodeAdded;
 static struct DosList * VolumeNode;
 static BOOL				VolumeNodeAdded;
 static struct MsgPort * FileSystemPort;
+static struct DosPacket * ShutdownPacket;
 
 static smba_server_t * ServerData;
 
@@ -917,6 +919,7 @@ smbfs_main ( void )
 	char				  env_user_name[64];
 	char				  env_password[64];
 	struct smb_url_args * smb_url_args = NULL;
+	STR new_service = NULL;
 
 	/* Don't emit any debugging output before we are ready. */
 	SETDEBUGLEVEL ( 0 );
@@ -1102,7 +1105,6 @@ smbfs_main ( void )
 			 */
 			if ( smb_url_args->server != NULL && smb_url_args->share != NULL )
 			{
-				STR new_service;
 				S32 new_service_size;
 
 				/* Combine share name, an optional port number/service name
@@ -1141,7 +1143,7 @@ smbfs_main ( void )
 			else
 			{
 				report_error ( "Service '%s' lacks a complete server and share description.", smb_url );
-				smb_url_args = NULL;
+				goto out;
 			}
 		}
 
@@ -1417,7 +1419,6 @@ smbfs_main ( void )
 			{
 				if ( smb_url_args->server != NULL && smb_url_args->share )
 				{
-					STR new_service;
 					S32 new_service_size;
 
 					new_service_size = 1 + 2 + strlen ( smb_url_args->server ) + 1 + strlen ( smb_url_args->share );
@@ -1941,6 +1942,9 @@ out:
 
 	cleanup ();
 
+	free ( new_service );
+	free_smb_url_args ( smb_url_args );
+
 	if ( close_debug_file && debug_file != ZERO )
 	{
 		SETDEBUGFILE ( ZERO );
@@ -2281,7 +2285,7 @@ add_error_message ( CONST_STR fmt, PTR args )
 void VARARGS68K
 report_error ( CONST_STR fmt, ... )
 {
-	if ( NOT Quiet )
+	if ( ! Quiet )
 	{
 		va_list args;
 
@@ -2417,13 +2421,14 @@ allocate_memory ( S32 size )
 	if ( size > 0 )
 	{
 		U32 * mem;
+		U32 allocation_size;
 
-		size = sizeof ( *mem ) + ( ( size + 7 ) & ~7UL );
+		allocation_size = sizeof ( *mem ) + ( ( (U32)size + 7U ) & ~7U );
 
-		mem = AllocPooled ( MemoryPool, size );
+		mem = AllocPooled ( MemoryPool, allocation_size );
 		if ( mem != NULL )
 		{
-			( *mem++ ) = size;
+			( *mem++ ) = allocation_size;
 
 #if DEBUG
 			{
@@ -2434,7 +2439,7 @@ allocate_memory ( S32 size )
 					memset ( mem, 0xA5, mem[-1] - sizeof ( *mem ) );
 				}
 
-				total_memory_allocated += size;
+				total_memory_allocated += allocation_size;
 				if ( max_memory_allocated < total_memory_allocated )
 					max_memory_allocated = total_memory_allocated;
 			}
@@ -2452,27 +2457,21 @@ allocate_memory ( S32 size )
 PTR
 allocate_cleared_memory ( S32 count, S32 record_size )
 {
-	PTR result = NULL;
+	PTR result;
 	S32 size;
+
+	if ( ( count <= 0 ) || ( record_size <= 0 ) || ( count > INT32_MAX / record_size ) )
+	{
+		return ( NULL );
+	}
 
 	size = count * record_size;
 
-	if ( size > 0 )
+	result = allocate_memory ( size );
+
+	if ( result != NULL )
 	{
-		U32 * mem;
-
-		size = sizeof ( *mem ) + ( ( size + 7 ) & ~7UL );
-
-		mem = AllocPooled ( MemoryPool, size );
-
-		if ( mem != NULL )
-		{
-			( *mem++ ) = size;
-
-			memset ( mem, 0, size );
-
-			result = mem;
-		}
+		memset ( result, 0, size );
 	}
 
 	return ( result );
@@ -2491,16 +2490,36 @@ allocate_lock_node ( S32 access_mode, CONST_STR full_name, const struct MsgPort 
 	{
 		memset ( ln, 0, sizeof ( *ln ) );
 
-		ln->ln_FileLock.fl_Key	  = (S32)ln;
-		ln->ln_Magic			  = ID_SMB_DISK;
-		ln->ln_FileLock.fl_Access = access_mode;
-		ln->ln_FileLock.fl_Task	  = FileSystemPort;
-		ln->ln_FileLock.fl_Volume = MKBADDR ( VolumeNode );
-		ln->ln_FullName			  = (STR)full_name;
-		ln->ln_LastUser			  = user;
+		ln->ln_FileLock = AllocDosObjectTags ( DOS_LOCK, ADO_DOSType, ID_SMB_DISK, TAG_END );
+
+		if ( ln->ln_FileLock == NULL )
+		{
+			free_memory ( ln );
+
+			return ( NULL );
+		}
+
+		ln->ln_FileLock->fl_Key	   = (S32)ln;
+		ln->ln_Magic			   = ID_SMB_DISK;
+		ln->ln_FileLock->fl_Access = access_mode;
+		ln->ln_FileLock->fl_Port   = FileSystemPort;
+		ln->ln_FileLock->fl_Volume = MKBADDR ( VolumeNode );
+		ln->ln_FullName			   = (STR)full_name;
+		ln->ln_LastUser			   = user;
 	}
 
 	return ( ln );
+}
+
+static void
+free_lock_node ( struct LockNode * ln )
+{
+	if ( ln != NULL )
+	{
+		FreeDosObject ( DOS_LOCK, ln->ln_FileLock );
+
+		free_memory ( ln );
+	}
 }
 
 /****************************************************************************/
@@ -2924,7 +2943,13 @@ BroadcastNameQuery ( CONST_STR name, CONST_STR scope, U8 * address )
 			/* Find the NB/IP fields which directly follow
 			 * the name.
 			 */
-			for ( i = sizeof ( header ) + strlen ( (CONST_STR)&buffer[sizeof ( header )] ) + 1;
+			const U8 *name_end;
+
+			name_end = memchr ( buffer + sizeof ( header ), 0, n - sizeof ( header ) );
+			if ( name_end == NULL )
+				goto out;
+
+			for ( i = ( name_end - buffer ) + 1;
 				  i < n - (S32)sizeof ( query_tail ); i++ )
 			{
 				if ( memcmp ( &buffer[i], query_tail, sizeof ( query_tail ) ) == SAME )
@@ -2935,7 +2960,7 @@ BroadcastNameQuery ( CONST_STR name, CONST_STR scope, U8 * address )
 					 * we skip the NB/IP fields and the TTL field.
 					 */
 					start = i + sizeof ( query_tail ) + sizeof ( S32 );
-					if ( start < n )
+					if ( start <= n - (S32)sizeof ( U16 ) )
 					{
 						U16				  read_len;
 						struct addr_entry addr_entry;
@@ -3099,7 +3124,13 @@ SendNetBIOSStatusQuery ( struct sockaddr_in sox, STR server_name, S32 server_nam
 			/* Find the NB/IP fields which directly follow
 			 * the name.
 			 */
-			for ( i = sizeof ( nmb_header ) + strlen ( (CONST_STR)&buffer[sizeof ( nmb_header )] ) + 1;
+			const U8 *name_end;
+
+			name_end = memchr ( buffer + sizeof ( nmb_header ), 0, n - sizeof ( nmb_header ) );
+			if ( name_end == NULL )
+				goto out;
+
+			for ( i = ( name_end - buffer ) + 1;
 				  i < n - (S32)sizeof ( query_tail ); i++ )
 			{
 				if ( memcmp ( &buffer[i], query_tail, sizeof ( query_tail ) ) == SAME )
@@ -3112,7 +3143,7 @@ SendNetBIOSStatusQuery ( struct sockaddr_in sox, STR server_name, S32 server_nam
 					 * we skip the NB/IP fields and the TTL field.
 					 */
 					start = i + sizeof ( query_tail ) + sizeof ( S32 );
-					if ( start < n )
+					if ( start <= n - (S32)sizeof ( U16 ) )
 					{
 						U16 data_length;
 
@@ -3130,7 +3161,7 @@ SendNetBIOSStatusQuery ( struct sockaddr_in sox, STR server_name, S32 server_nam
 
 							SHOWVALUE ( number_of_names );
 
-							if ( number_of_names > 0 )
+							if ( number_of_names > 0 && number_of_names <= ( data_length - 1 ) / 18 )
 							{
 								CONST_STR server_name_record	= NULL;
 								CONST_STR workgroup_name_record = NULL;
@@ -3495,7 +3526,7 @@ check_access_mode_collision ( CONST_STR name, S32 mode )
 	ln = find_lock_node_by_name ( name, NULL );
 	if ( ln != NULL )
 	{
-		if ( mode != SHARED_LOCK || ln->ln_FileLock.fl_Access != SHARED_LOCK )
+		if ( mode != SHARED_LOCK || ln->ln_FileLock->fl_Access != SHARED_LOCK )
 		{
 			D ( ( "collides with '%s'", escape_name ( ln->ln_FullName ) ) );
 			goto out;
@@ -3648,6 +3679,7 @@ map_errno_to_ioerr ( S32 error )
 			{ EPROCLIM, ERROR_TASK_TABLE_FULL },		  /* Too many processes */
 			{ EPROTONOSUPPORT, ERROR_NOT_IMPLEMENTED },	  /* Protocol not supported */
 			{ EPROTOTYPE, ERROR_BAD_TEMPLATE },			  /* Protocol wrong type for socket */
+			{ EOVERFLOW, ERROR_BAD_NUMBER },
 			{ ERANGE, ERROR_BAD_NUMBER },				  /* Numerical result out of range */
 			{ EROFS, ERROR_WRITE_PROTECTED },			  /* Read-only file system */
 			{ ESHUTDOWN, ERROR_INVALID_LOCK },			  /* Can't send after socket shutdown */
@@ -3922,10 +3954,18 @@ static void
 cleanup ( void )
 {
 	BOOL send_disk_change = FALSE;
+	BOOL entries_removed = TRUE;
 
 	ENTER ();
 
 	PROFILE_OFF ();
+
+	if ( FileSystemPort != NULL && FileSystemPort->mp_Node.ln_Type == NT_FILESYSTEM )
+	{
+		struct FileSystemVectorPort *port = (struct FileSystemVectorPort *)FileSystemPort;
+
+		port->FSV.Version = 0;
+	}
 
 	/* If any errors have cropped up, display them now before
 	 * we call it quits.
@@ -3969,6 +4009,7 @@ cleanup ( void )
 			}
 			else
 			{
+				entries_removed = FALSE;
 				SHOWMSG ( "that didn't work." );
 			}
 		}
@@ -3995,6 +4036,7 @@ cleanup ( void )
 			}
 			else
 			{
+				entries_removed = FALSE;
 				SHOWMSG ( "that didn't work." );
 			}
 		}
@@ -4015,7 +4057,17 @@ cleanup ( void )
 
 		SHOWMSG ( "done" );
 
-		FreeSysObject ( ASOT_PORT, FileSystemPort );
+		if ( ShutdownPacket != NULL )
+		{
+			ReplyPkt ( ShutdownPacket, entries_removed ? DOSTRUE : DOSFALSE,
+				entries_removed ? OK : ERROR_OBJECT_IN_USE );
+			ShutdownPacket = NULL;
+		}
+
+		if ( FileSystemPort->mp_Node.ln_Type == NT_FILESYSTEM )
+			FreeDosObject ( DOS_FSVECTORPORT, FileSystemPort );
+		else
+			FreeSysObject ( ASOT_PORT, FileSystemPort );
 		FileSystemPort = NULL;
 	}
 
@@ -4378,13 +4430,6 @@ setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR user
 		goto out;
 	}
 
-	FileSystemPort = AllocSysObjectTags ( ASOT_PORT, ASOPORT_AllocSig, TRUE, TAG_END );
-	if ( FileSystemPort == NULL )
-	{
-		report_error ( "Could not create filesystem port." );
-		goto out;
-	}
-
 	/* If a device name was provided, check whether it is
 	 * well-formed, and whether a device of that name
 	 * already exists.
@@ -4397,7 +4442,7 @@ setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR user
 		if ( len > 0 && device_name[len - 1] == ':' )
 			len--;
 
-		if ( NOT is_valid_device_name ( device_name, len ) )
+		if ( ! is_valid_device_name ( device_name, len ) )
 		{
 			report_error ( "Device name '%s' cannot be used with AmigaDOS.", device_name );
 			goto out;
@@ -4430,7 +4475,7 @@ setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR user
 				LocalSNPrintf ( name, sizeof ( name ), "SMBFS%ld", i );
 
 			device_exists = (BOOL)( FindDosEntry ( dl, name, LDF_DEVICES ) != NULL );
-			if ( NOT device_exists )
+			if ( ! device_exists )
 			{
 				device_name = name;
 				break;
@@ -4443,6 +4488,35 @@ setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR user
 		UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
 
 		report_error ( "Device name '%s:' is already taken.", device_name );
+		goto out;
+	}
+
+	const struct Library * dos_library = IDOS->Data.LibBase;
+
+	if ( ( dos_library->lib_Version > 53 ) || ( ( dos_library->lib_Version == 53 ) && ( dos_library->lib_Revision >= 95 ) ) )
+	{
+		struct FileSystemVectorPort * port;
+
+		port = AllocDosObjectTags ( DOS_FSVECTORPORT, ADO_Vectors, &smbfs_filesystem_vectors, ADO_Name, name, TAG_END );
+
+		if ( port != NULL )
+		{
+			FileSystemPort = &port->MP;
+
+			SHOWMSG ( "Using AmigaDOS filesystem vectors" );
+		}
+	}
+	else
+	{
+		FileSystemPort = AllocSysObjectTags ( ASOT_PORT, ASOPORT_AllocSig, TRUE, TAG_END );
+	}
+
+	if ( FileSystemPort == NULL )
+	{
+		UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
+
+		report_error ( "Could not create filesystem port." );
+
 		goto out;
 	}
 
@@ -4479,7 +4553,7 @@ setup ( CONST_STR program_name, CONST_STR service, CONST_STR workgroup, STR user
 
 	D ( ( "actual volume name = '%s', length = %ld", actual_volume_name, actual_volume_name_len ) );
 
-	if ( NOT is_valid_device_name ( actual_volume_name, actual_volume_name_len ) )
+	if ( ! is_valid_device_name ( actual_volume_name, actual_volume_name_len ) )
 	{
 		UnLockDosList ( LDF_WRITE | LDF_VOLUMES | LDF_DEVICES );
 
@@ -4646,10 +4720,10 @@ remove_lock_node ( struct LockNode * ln )
 	 * files which have been closed already, should the
 	 * file system receive them.
 	 */
-	ln->ln_FileLock.fl_Volume = (BPTR)NULL;
-	ln->ln_FileLock.fl_Key	  = 0;
-	ln->ln_File				  = NULL;
-	ln->ln_Magic			  = 0;
+	ln->ln_FileLock->fl_Volume = (BPTR)NULL;
+	ln->ln_FileLock->fl_Key	   = 0;
+	ln->ln_File				   = NULL;
+	ln->ln_Magic			   = 0;
 }
 
 /****************************************************************************/
@@ -5702,7 +5776,7 @@ restart_directory_scanning ( const struct MsgPort * user, CONST_STR parent_dir_n
  * by this function.
  */
 static BOOL
-lock_is_invalid ( const struct FileLock * lock, S32 * error_ptr )
+lock_is_invalid ( const struct Lock * lock, S32 * error_ptr )
 {
 	S32						error = ERROR_INVALID_LOCK;
 	const struct LockNode * ln;
@@ -5733,7 +5807,7 @@ lock_is_invalid ( const struct FileLock * lock, S32 * error_ptr )
 	 */
 	ln = (struct LockNode *)lock->fl_Key;
 
-	if ( ln == NULL || lock != &ln->ln_FileLock || ln->ln_Magic != ID_SMB_DISK )
+	if ( ln == NULL || lock != ln->ln_FileLock || ln->ln_Magic != ID_SMB_DISK )
 	{
 		SHOWMSG ( "lock doesn't look right" );
 		goto out;
@@ -5809,7 +5883,7 @@ out:
  * volume.
  */
 static BOOL
-get_parent_name ( const struct FileLock * parent, const struct MsgPort * user, STR * parent_name_ptr, S32 * error_ptr )
+get_parent_name ( const struct Lock * parent, const struct MsgPort * user, STR * parent_name_ptr, S32 * error_ptr )
 {
 	BOOL success = FALSE;
 	STR	 name;
@@ -5853,7 +5927,7 @@ out:
 /****************************************************************************/
 
 static BPTR
-Action_Parent ( const struct MsgPort * user, struct FileLock * parent, S32 * error_ptr )
+Action_Parent ( const struct MsgPort * user, struct Lock * parent, S32 * error_ptr )
 {
 	BPTR			  result	= ZERO;
 	STR				  full_name = NULL;
@@ -5924,8 +5998,8 @@ Action_Parent ( const struct MsgPort * user, struct FileLock * parent, S32 * err
 
 			add_lock_node ( ln );
 
-			result = MKBADDR ( &ln->ln_FileLock );
-			SHOWPOINTER ( &ln->ln_FileLock );
+			result = MKBADDR ( ln->ln_FileLock );
+			SHOWPOINTER ( ln->ln_FileLock );
 
 			full_name = NULL;
 			ln		  = NULL;
@@ -5943,7 +6017,7 @@ Action_Parent ( const struct MsgPort * user, struct FileLock * parent, S32 * err
 out:
 
 	free_memory ( full_name );
-	free_memory ( ln );
+	free_lock_node ( ln );
 
 	( *error_ptr ) = error;
 
@@ -5954,7 +6028,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_DeleteObject ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, S32 * error_ptr )
+Action_DeleteObject ( const struct MsgPort * user, struct Lock * parent, CONST_PTR bcpl_name, S32 * error_ptr )
 {
 	S32			  result	= DOSFALSE;
 	STR			  full_name = NULL;
@@ -5999,7 +6073,7 @@ Action_DeleteObject ( const struct MsgPort * user, struct FileLock * parent, CON
 		goto out;
 	}
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -6142,7 +6216,7 @@ out:
 /****************************************************************************/
 
 static BPTR
-Action_CreateDir ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, S32 * error_ptr )
+Action_CreateDir ( const struct MsgPort * user, struct Lock * parent, CONST_PTR bcpl_name, S32 * error_ptr )
 {
 	BPTR			  result	= ZERO;
 	STR				  full_name = NULL;
@@ -6183,7 +6257,7 @@ Action_CreateDir ( const struct MsgPort * user, struct FileLock * parent, CONST_
 		goto out;
 	}
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -6248,8 +6322,8 @@ Action_CreateDir ( const struct MsgPort * user, struct FileLock * parent, CONST_
 
 	add_lock_node ( ln );
 
-	result = MKBADDR ( &ln->ln_FileLock );
-	SHOWPOINTER ( &ln->ln_FileLock );
+	result = MKBADDR ( ln->ln_FileLock );
+	SHOWPOINTER ( ln->ln_FileLock );
 
 	full_name = NULL;
 	ln		  = NULL;
@@ -6262,7 +6336,7 @@ out:
 
 	free_memory ( temp );
 	free_memory ( full_name );
-	free_memory ( ln );
+	free_lock_node ( ln );
 
 	/* This can never be a read protection error (EACCES). */
 	if ( error == ERROR_READ_PROTECTED )
@@ -6277,7 +6351,7 @@ out:
 /****************************************************************************/
 
 static BPTR
-Action_LocateObject ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, S32 mode, S32 * error_ptr )
+Action_LocateObject ( const struct MsgPort * user, struct Lock * parent, CONST_PTR bcpl_name, S32 mode, S32 * error_ptr )
 {
 	BPTR			  result	= ZERO;
 	STR				  full_name = NULL;
@@ -6310,7 +6384,7 @@ Action_LocateObject ( const struct MsgPort * user, struct FileLock * parent, CON
 		goto out;
 	}
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -6328,20 +6402,26 @@ Action_LocateObject ( const struct MsgPort * user, struct FileLock * parent, CON
 		goto out;
 	}
 
-	error = check_access_mode_collision ( ln->ln_FullName, ln->ln_FileLock.fl_Access );
-	if ( error != OK )
-		goto out;
-
 	if ( smba_open ( ServerData, ln->ln_FullName, open_read_only, open_dont_truncate, &ln->ln_File, &error ) < 0 )
 	{
 		error = map_errno_to_ioerr ( error );
 		goto out;
 	}
 
+	if ( ( ln->ln_File->dirent.attr & SMB_FILE_ATTRIBUTE_DIRECTORY ) != 0 )
+		ln->ln_FileLock->fl_Access = SHARED_LOCK;
+
+	error = check_access_mode_collision ( ln->ln_FullName, ln->ln_FileLock->fl_Access );
+	if ( error != OK )
+	{
+		smba_close ( ServerData, ln->ln_File );
+		goto out;
+	}
+
 	add_lock_node ( ln );
 
-	result = MKBADDR ( &ln->ln_FileLock );
-	SHOWPOINTER ( &ln->ln_FileLock );
+	result = MKBADDR ( ln->ln_FileLock );
+	SHOWPOINTER ( ln->ln_FileLock );
 
 	SHOWPOINTER ( ln->ln_FullName );
 
@@ -6354,7 +6434,7 @@ Action_LocateObject ( const struct MsgPort * user, struct FileLock * parent, CON
 out:
 
 	free_memory ( full_name );
-	free_memory ( ln );
+	free_lock_node ( ln );
 
 	( *error_ptr ) = error;
 
@@ -6365,7 +6445,7 @@ out:
 /****************************************************************************/
 
 static BPTR
-Action_CopyDir ( const struct MsgPort * user, struct FileLock * lock, S32 * error_ptr )
+Action_CopyDir ( const struct MsgPort * user, struct Lock * lock, S32 * error_ptr )
 {
 	BPTR			  result	= ZERO;
 	STR				  full_name = NULL;
@@ -6454,8 +6534,8 @@ Action_CopyDir ( const struct MsgPort * user, struct FileLock * lock, S32 * erro
 
 	add_lock_node ( ln );
 
-	result = MKBADDR ( &ln->ln_FileLock );
-	SHOWPOINTER ( &ln->ln_FileLock );
+	result = MKBADDR ( ln->ln_FileLock );
+	SHOWPOINTER ( ln->ln_FileLock );
 
 	full_name = NULL;
 	ln		  = NULL;
@@ -6464,7 +6544,7 @@ Action_CopyDir ( const struct MsgPort * user, struct FileLock * lock, S32 * erro
 out:
 
 	free_memory ( full_name );
-	free_memory ( ln );
+	free_lock_node ( ln );
 
 	( *error_ptr ) = error;
 
@@ -6475,7 +6555,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_FreeLock ( struct FileLock * lock, S32 * error_ptr )
+Action_FreeLock ( struct Lock * lock, S32 * error_ptr )
 {
 	S32 result = DOSFALSE;
 	S32 error  = OK;
@@ -6555,7 +6635,7 @@ Action_FreeLock ( struct FileLock * lock, S32 * error_ptr )
 		remove_lock_node ( found );
 
 		free_memory ( found->ln_FullName );
-		free_memory ( found );
+		free_lock_node ( found );
 	}
 	else
 	{
@@ -6576,7 +6656,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_SameLock ( const struct MsgPort * user, struct FileLock * lock1, struct FileLock * lock2, S32 * error_ptr )
+Action_SameLock ( const struct MsgPort * user, struct Lock * lock1, struct Lock * lock2, S32 * error_ptr )
 {
 	S32		  result = DOSFALSE;
 	CONST_STR name1;
@@ -6651,7 +6731,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_SetProtect ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, S32 mask, S32 * error_ptr )
+Action_SetProtect ( const struct MsgPort * user, struct Lock * parent, CONST_PTR bcpl_name, S32 mask, S32 * error_ptr )
 {
 	S32			  result	= DOSFALSE;
 	STR			  full_name = NULL;
@@ -6691,7 +6771,7 @@ Action_SetProtect ( const struct MsgPort * user, struct FileLock * parent, CONST
 		goto out;
 	}
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -6812,8 +6892,8 @@ out:
 /****************************************************************************/
 
 static S32
-Action_RenameObject ( const struct MsgPort * user, struct FileLock * source_lock, CONST_PTR source_bcpl_name,
-					  struct FileLock * destination_lock, CONST_PTR destination_bcpl_name, S32 * error_ptr )
+Action_RenameObject ( const struct MsgPort * user, struct Lock * source_lock, CONST_PTR source_bcpl_name,
+					  struct Lock * destination_lock, CONST_PTR destination_bcpl_name, S32 * error_ptr )
 {
 	S32	 result					 = DOSFALSE;
 	STR	 full_source_name		 = NULL;
@@ -6855,7 +6935,7 @@ Action_RenameObject ( const struct MsgPort * user, struct FileLock * source_lock
 		goto out;
 	}
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -6890,7 +6970,7 @@ Action_RenameObject ( const struct MsgPort * user, struct FileLock * source_lock
 		goto out;
 	}
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -6994,39 +7074,22 @@ Action_DiskInfo ( struct InfoData * id, S32 * error_ptr )
 	id->id_DiskType		 = ID_NO_DISK_PRESENT;
 	id->id_DiskState	 = ID_WRITE_PROTECTED;
 
-	if ( NOT file_system_disabled )
+	if ( ! file_system_disabled )
 	{
-		S32 num_blocks_free;
+		S32 num_blocks_used;
 		S32 num_blocks;
-		S32 block_size;
 
-		if ( smba_statfs ( ServerData, &block_size, &num_blocks, &num_blocks_free, &error ) >= 0 )
+		if ( smba_statfs ( ServerData, &num_blocks, &num_blocks_used, &error ) >= 0 )
 		{
-			if ( NOT ReadOnly && NOT WriteProtected )
+			if ( ! ReadOnly && NOT WriteProtected )
 				id->id_DiskState = ID_VALIDATED;
 
 			SHOWMSG ( "got the disk data" );
-			SHOWVALUE ( block_size );
 			SHOWVALUE ( num_blocks );
-			SHOWVALUE ( num_blocks_free );
-
-			/* Pretend that the block size is 512 bytes, if not provided. */
-			if ( block_size <= 0 )
-				block_size = 512;
-
-			if ( block_size < 512 )
-			{
-				num_blocks /= ( 512 / block_size );
-				num_blocks_free /= ( 512 / block_size );
-			}
-			else if ( block_size > 512 )
-			{
-				num_blocks *= ( block_size / 512 );
-				num_blocks_free *= ( block_size / 512 );
-			}
+			SHOWVALUE ( num_blocks_used );
 
 			id->id_NumBlocks	 = num_blocks;
-			id->id_NumBlocksUsed = num_blocks - num_blocks_free;
+			id->id_NumBlocksUsed = num_blocks_used;
 			id->id_BytesPerBlock = 512;
 			id->id_DiskType		 = ID_DOS_DISK;
 			id->id_VolumeNode	 = MKBADDR ( VolumeNode );
@@ -7062,7 +7125,7 @@ Action_DiskInfo ( struct InfoData * id, S32 * error_ptr )
 }
 
 static S32
-Action_Info ( const struct MsgPort * user, struct FileLock * lock, struct InfoData * id, S32 * error_ptr )
+Action_Info ( const struct MsgPort * user, struct Lock * lock, struct InfoData * id, S32 * error_ptr )
 {
 	S32 result = DOSFALSE;
 	S32 disk_info_error;
@@ -7099,7 +7162,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_ExamineObject ( const struct MsgPort * user, struct FileLock * lock, struct FileInfoBlock * fib, S32 * error_ptr )
+Action_ExamineObject ( const struct MsgPort * user, struct Lock * lock, struct FileInfoBlock * fib, S32 * error_ptr )
 {
 	BOOL is_root_directory = TRUE;
 	S32	 result			   = DOSFALSE;
@@ -7164,7 +7227,7 @@ Action_ExamineObject ( const struct MsgPort * user, struct FileLock * lock, stru
 			name	 = get_base_name ( ln->ln_FullName, strlen ( ln->ln_FullName ) );
 			name_len = strlen ( name );
 
-			if ( NOT ServerData->server.unicode_enabled )
+			if ( ! ServerData->server.unicode_enabled )
 			{
 				if ( name_len >= (S32)sizeof ( translated_name ) )
 				{
@@ -7247,7 +7310,7 @@ Action_ExamineObject ( const struct MsgPort * user, struct FileLock * lock, stru
 			 */
 			D ( ( "was changed since last_archive = %s", st.was_changed_since_last_archive ? "yes" : "no" ) );
 
-			if ( NOT st.was_changed_since_last_archive )
+			if ( ! st.was_changed_since_last_archive )
 				fib->fib_Protection |= FIBF_ARCHIVE;
 
 			D ( ( "is directory = %s", st.is_dir ? "yes" : "no" ) );
@@ -7423,7 +7486,7 @@ dir_scan_callback_func_exnext ( struct FileInfoBlock * fib, S32 unused_fpos, S32
 	/* Skip file and drawer names that we wouldn't be
 	 * able to handle in the first place.
 	 */
-	if ( NOT name_is_acceptable ( name ) )
+	if ( ! name_is_acceptable ( name ) )
 	{
 		D ( ( "   name is not acceptable" ) );
 		goto out;
@@ -7437,7 +7500,7 @@ dir_scan_callback_func_exnext ( struct FileInfoBlock * fib, S32 unused_fpos, S32
 
 	name_len = strlen ( name );
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		if ( name_len >= (S32)sizeof ( translated_name ) )
 		{
@@ -7499,7 +7562,7 @@ dir_scan_callback_func_exnext ( struct FileInfoBlock * fib, S32 unused_fpos, S32
 	 *          meaning in the Amiga (= was archived) and the SMB
 	 *          worlds (= needs to be archived), respectively.
 	 */
-	if ( NOT st->was_changed_since_last_archive )
+	if ( ! st->was_changed_since_last_archive )
 		fib->fib_Protection |= FIBF_ARCHIVE;
 
 	/* If modification time is 0 use creation time instead (cyfm 2009-03-18). */
@@ -7556,7 +7619,7 @@ out:
 }
 
 static S32
-Action_ExamineNext ( const struct MsgPort * user, struct FileLock * lock, struct FileInfoBlock * fib, S32 * error_ptr )
+Action_ExamineNext ( const struct MsgPort * user, struct Lock * lock, struct FileInfoBlock * fib, S32 * error_ptr )
 {
 	struct LockNode * ln;
 	S32				  result = DOSFALSE;
@@ -7744,7 +7807,7 @@ dir_scan_callback_func_exall ( struct ExAllContext * ec, S32 current_pos, S32 ne
 	/* Skip file and drawer names that we wouldn't be
 	 * able to handle in the first place.
 	 */
-	if ( NOT name_is_acceptable ( name ) )
+	if ( ! name_is_acceptable ( name ) )
 	{
 		D ( ( "   name is not acceptable" ) );
 		goto out;
@@ -7758,7 +7821,7 @@ dir_scan_callback_func_exall ( struct ExAllContext * ec, S32 current_pos, S32 ne
 
 	name_len = strlen ( name );
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		if ( name_len >= (S32)sizeof ( translated_name ) )
 		{
@@ -7791,7 +7854,7 @@ dir_scan_callback_func_exall ( struct ExAllContext * ec, S32 current_pos, S32 ne
 	{
 		D ( ( "   checking name against match string '%s'", ec->ec_Control->eac_MatchString ) );
 
-		if ( NOT MatchPatternNoCase ( ec->ec_Control->eac_MatchString, (STR)name ) )
+		if ( ! MatchPatternNoCase ( ec->ec_Control->eac_MatchString, (STR)name ) )
 		{
 			SHOWMSG ( "   name does not match" );
 			goto out;
@@ -7896,7 +7959,7 @@ dir_scan_callback_func_exall ( struct ExAllContext * ec, S32 current_pos, S32 ne
 		 */
 		D ( ( "   was changed since last archive = %s", st->was_changed_since_last_archive ? "yes" : "no" ) );
 
-		if ( NOT st->was_changed_since_last_archive )
+		if ( ! st->was_changed_since_last_archive )
 			ed->ed_Prot |= FIBF_ARCHIVE;
 
 		D ( ( "   protection=0x%08lx", ed->ed_Prot ) );
@@ -8040,7 +8103,7 @@ out:
 }
 
 static S32
-Action_ExamineAll ( const struct MsgPort * last_user, struct FileLock * lock, U8 * buffer, S32 buffer_size, S32 type,
+Action_ExamineAll ( const struct MsgPort * last_user, struct Lock * lock, U8 * buffer, S32 buffer_size, S32 type,
 					struct ExAllControl * eac, S32 * error_ptr )
 {
 	struct ExAllData *	ed				 = (struct ExAllData *)buffer;
@@ -8231,7 +8294,7 @@ Action_ExamineAll ( const struct MsgPort * last_user, struct FileLock * lock, U8
 			goto out;
 		}
 
-		if ( NOT st.is_dir )
+		if ( ! st.is_dir )
 		{
 			SHOWMSG ( "lock does not refer to a directory" );
 
@@ -8320,7 +8383,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_ExamineAllEnd ( const struct MsgPort * last_user, struct FileLock * lock, struct ExAllControl * eac, S32 * error_ptr )
+Action_ExamineAllEnd ( const struct MsgPort * last_user, struct Lock * lock, struct ExAllControl * eac, S32 * error_ptr )
 {
 	S32				  result = DOSFALSE;
 	struct LockNode * ln;
@@ -8361,7 +8424,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_Find ( const struct MsgPort * user, S32 action, struct FileHandle * fh, struct FileLock * parent, CONST_PTR bcpl_name,
+Action_Find ( const struct MsgPort * user, S32 action, struct FileHandle * fh, struct Lock * parent, CONST_PTR bcpl_name,
 			  S32 * error_ptr )
 {
 	S32				  result	  = DOSFALSE;
@@ -8421,7 +8484,7 @@ Action_Find ( const struct MsgPort * user, S32 action, struct FileHandle * fh, s
 		goto out;
 	}
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -8577,6 +8640,9 @@ Action_Find ( const struct MsgPort * user, S32 action, struct FileHandle * fh, s
 out:
 
 	free_memory ( temp );
+	if ( fn != NULL && fn->fn_File != NULL )
+		smba_close ( ServerData, fn->fn_File );
+
 	free_memory ( full_name );
 	free_memory ( fn );
 	free_memory ( parent_path );
@@ -8594,6 +8660,51 @@ out:
 }
 
 /****************************************************************************/
+
+static S64
+file_position_or_size ( struct FileNode * file, BOOL get_size, S32 * error )
+{
+	smba_stat_t attributes;
+
+	U64 value;
+
+	if ( file_system_disabled )
+	{
+		*error = ERROR_NO_DISK;
+
+		return ( -1 );
+	}
+
+	if ( file_is_invalid ( file, error ) )
+	{
+		return ( -1 );
+	}
+
+	if ( get_size )
+	{
+		if ( smba_getattr ( file->fn_File, &attributes, error ) < 0 )
+		{
+			*error = map_errno_to_ioerr ( *error );
+
+			return ( -1 );
+		}
+
+		value = ( (U64)attributes.size_high << 32 ) | attributes.size_low;
+	}
+	else
+	{
+		value = ( (U64)file->fn_OffsetQuad.High << 32 ) | file->fn_OffsetQuad.Low;
+	}
+
+	if ( value > INT64_MAX )
+	{
+		*error = ERROR_SEEK_ERROR;
+
+		return ( -1 );
+	}
+
+	return ( (S64)value );
+}
 
 static S32
 Action_Read ( struct FileNode * fn, PTR mem, S32 length, S32 * error_ptr )
@@ -8795,8 +8906,45 @@ out:
 
 /****************************************************************************/
 
+/* Compute the magnitude in unsigned arithmetic, including INT64_MIN. */
+static BOOL
+apply_file_offset ( const QUAD * reference, S64 offset, QUAD * result )
+{
+	U64 base;
+	U64 magnitude;
+	U64 position;
+
+	base = ( (U64)reference->High << 32 ) | reference->Low;
+
+	if ( offset < 0 )
+	{
+		magnitude = 0 - (U64)offset;
+
+		if ( magnitude > base )
+		{
+			return ( FALSE );
+		}
+
+		position = base - magnitude;
+	}
+	else
+	{
+		if ( (U64)offset > UINT64_MAX - base )
+		{
+			return ( FALSE );
+		}
+
+		position = base + (U64)offset;
+	}
+
+	result->High = (U32)( position >> 32 );
+	result->Low	 = (U32)position;
+
+	return ( TRUE );
+}
+
 static S32
-Action_Seek ( struct FileNode * fn, S32 position, S32 mode, S32 * error_ptr )
+Action_Seek ( struct FileNode * fn, S64 position, S32 mode, BOOL check_end, S32 * error_ptr )
 {
 	QUAD		previous_position_quad;
 	QUAD		reference_position_quad;
@@ -8878,36 +9026,32 @@ Action_Seek ( struct FileNode * fn, S32 position, S32 mode, S32 * error_ptr )
 				break;
 		}
 
-		D ( ( "Seek(..., %ld, %s); current position = %s", position, mode_name,
-			  convert_quad_to_string ( &reference_position_quad ) ) );
+		D ( ( "Seek(..., %s); current position = %s", mode_name, convert_quad_to_string ( &reference_position_quad ) ) );
 	}
 #endif /* DEBUG */
 
-	if ( position < 0 )
+	if ( ! apply_file_offset ( &reference_position_quad, position, &new_position_quad ) )
 	{
-		QUAD position_quad;
+		error = ERROR_SEEK_ERROR;
 
-		position_quad.Low  = -position;
-		position_quad.High = 0;
+		goto out;
+	}
 
-		/* We cannot seek back beyond the beginning of the file. */
-		if ( compare_64_to_64 ( &reference_position_quad, &position_quad ) < 0 )
+	if ( check_end )
+	{
+		QUAD end_position;
+
+		if ( mode != OFFSET_END && smba_getattr ( fn->fn_File, &st, &error ) < 0 )
 		{
-			SHOWMSG ( "cannot seek back beyond the beginning of the file." );
-
-			error = ERROR_SEEK_ERROR;
+			error = map_errno_to_ioerr ( error );
 			goto out;
 		}
 
-		subtract_64_from_64_to_64 ( &reference_position_quad, &position_quad, &new_position_quad );
-	}
-	else
-	{
-		/* Careful, we need to check for overflow, too. */
-		if ( add_64_plus_32_to_64 ( &reference_position_quad, position, &new_position_quad ) > 0 )
-		{
-			SHOWMSG ( "position is too large" );
+		end_position.Low  = st.size_low;
+		end_position.High = st.size_high;
 
+		if ( compare_64_to_64 ( &new_position_quad, &end_position ) > 0 )
+		{
 			error = ERROR_SEEK_ERROR;
 			goto out;
 		}
@@ -8932,7 +9076,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_SetFileSize ( struct FileNode * fn, S32 position, S32 mode, S32 * error_ptr )
+Action_SetFileSize ( struct FileNode * fn, S64 position, S32 mode, BOOL check_other_handles, S32 * error_ptr )
 {
 	QUAD		previous_position_quad;
 	QUAD		reference_position_quad;
@@ -8996,29 +9140,29 @@ Action_SetFileSize ( struct FileNode * fn, S32 position, S32 mode, S32 * error_p
 			goto out;
 	}
 
-	if ( position < 0 )
+	if ( ! apply_file_offset ( &reference_position_quad, position, &new_position_quad ) )
 	{
-		QUAD position_quad;
+		error = ERROR_SEEK_ERROR;
 
-		position_quad.Low  = -position;
-		position_quad.High = 0;
-
-		/* We cannot seek back beyond the beginning of the file. */
-		if ( compare_64_to_64 ( &reference_position_quad, &position_quad ) < 0 )
-		{
-			error = ERROR_SEEK_ERROR;
-			goto out;
-		}
-
-		subtract_64_from_64_to_64 ( &reference_position_quad, &position_quad, &new_position_quad );
+		goto out;
 	}
-	else
+
+	if ( check_other_handles )
 	{
-		/* Careful, we need to check for overflow, too. */
-		if ( add_64_plus_32_to_64 ( &reference_position_quad, position, &new_position_quad ) > 0 )
+		const struct MinNode * node;
+
+		for ( node = FileList.mlh_Head; node->mln_Succ != NULL; node = node->mln_Succ )
 		{
-			error = ERROR_SEEK_ERROR;
-			goto out;
+			const struct FileNode * other;
+
+			other = (const struct FileNode *)node;
+
+			if ( ( other != fn ) && ( compare_64_to_64 ( &other->fn_OffsetQuad, &new_position_quad ) > 0 )
+				 && ( compare_names ( other->fn_FullName, fn->fn_FullName ) == SAME ) )
+			{
+				error = ERROR_OBJECT_IN_USE;
+				goto out;
+			}
 		}
 	}
 
@@ -9053,7 +9197,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_SetDate ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, const struct DateStamp * ds,
+Action_SetDate ( const struct MsgPort * user, struct Lock * parent, CONST_PTR bcpl_name, const struct DateStamp * ds,
 				 S32 * error_ptr )
 {
 	S32			  result	= DOSFALSE;
@@ -9095,7 +9239,7 @@ Action_SetDate ( const struct MsgPort * user, struct FileLock * parent, CONST_PT
 		goto out;
 	}
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -9242,7 +9386,7 @@ Action_ExamineFH ( struct FileNode * fn, struct FileInfoBlock * fib, S32 * error
 	name	 = get_base_name ( fn->fn_FullName, strlen ( fn->fn_FullName ) );
 	name_len = strlen ( name );
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		if ( name_len >= (S32)sizeof ( translated_name ) )
 		{
@@ -9311,7 +9455,7 @@ Action_ExamineFH ( struct FileNode * fn, struct FileInfoBlock * fib, S32 * error
 	 */
 	D ( ( "was changed since last_archive = %s", st.was_changed_since_last_archive ? "yes" : "no" ) );
 
-	if ( NOT st.was_changed_since_last_archive )
+	if ( ! st.was_changed_since_last_archive )
 		fib->fib_Protection |= FIBF_ARCHIVE;
 
 	/* If modification time is 0 use creation time instead (cyfm 2009-03-18). */
@@ -9411,8 +9555,8 @@ Action_ParentFH ( struct MsgPort * user, struct FileNode * fn, S32 * error_ptr )
 
 	add_lock_node ( ln );
 
-	result = MKBADDR ( &ln->ln_FileLock );
-	SHOWPOINTER ( &ln->ln_FileLock );
+	result = MKBADDR ( ln->ln_FileLock );
+	SHOWPOINTER ( ln->ln_FileLock );
 
 	parent_dir_name = NULL;
 	ln				= NULL;
@@ -9420,7 +9564,7 @@ Action_ParentFH ( struct MsgPort * user, struct FileNode * fn, S32 * error_ptr )
 
 out:
 
-	free_memory ( ln );
+	free_lock_node ( ln );
 	free_memory ( parent_dir_name );
 
 	( *error_ptr ) = error;
@@ -9482,8 +9626,8 @@ Action_CopyDirFH ( const struct MsgPort * user, struct FileNode * fn, S32 * erro
 
 	add_lock_node ( ln );
 
-	result = MKBADDR ( &ln->ln_FileLock );
-	SHOWPOINTER ( &ln->ln_FileLock );
+	result = MKBADDR ( ln->ln_FileLock );
+	SHOWPOINTER ( ln->ln_FileLock );
 
 	full_name = NULL;
 	ln		  = NULL;
@@ -9491,7 +9635,7 @@ Action_CopyDirFH ( const struct MsgPort * user, struct FileNode * fn, S32 * erro
 
 out:
 
-	free_memory ( ln );
+	free_lock_node ( ln );
 	free_memory ( full_name );
 
 	( *error_ptr ) = error;
@@ -9503,7 +9647,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_FHFromLock ( struct FileHandle * fh, struct FileLock * fl, S32 * error_ptr )
+Action_FHFromLock ( struct FileHandle * fh, struct Lock * fl, S32 * error_ptr )
 {
 	S32				  result = DOSFALSE;
 	struct FileNode * fn;
@@ -9549,7 +9693,7 @@ Action_FHFromLock ( struct FileHandle * fh, struct FileLock * fl, S32 * error_pt
 	remove_lock_node ( ln );
 
 	ln->ln_FullName = NULL;
-	free_memory ( ln );
+	free_lock_node ( ln );
 
 	fh->fh_Arg1 = (S32)fn;
 
@@ -9592,7 +9736,7 @@ Action_RenameDisk ( CONST_PTR bcpl_name, S32 * error_ptr )
 		goto out;
 	}
 
-	if ( NOT VolumeNodeAdded )
+	if ( ! VolumeNodeAdded )
 	{
 		error = ERROR_OBJECT_IN_USE;
 		goto out;
@@ -9605,7 +9749,7 @@ Action_RenameDisk ( CONST_PTR bcpl_name, S32 * error_ptr )
 	len = name[0];
 
 	/* Is this a proper name for a volume? */
-	if ( NOT is_valid_device_name ( name, len ) )
+	if ( ! is_valid_device_name ( (CONST_STR)name + 1, len ) )
 	{
 		error = ERROR_INVALID_COMPONENT_NAME;
 		goto out;
@@ -9664,13 +9808,13 @@ Action_CurrentVolume ( struct FileNode * fn, S32 * error_ptr )
 
 	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
-	if ( NOT VolumeNodeAdded )
+	if ( ! VolumeNodeAdded )
 	{
 		error = ERROR_ACTION_NOT_KNOWN;
 		goto out;
 	}
 
-	/* This is in support of the "Please insert volume XXXin any drive"
+	/* This is in support of the "Please insert volume XXX in any drive"
 	 * requester. Not that it should be needed, but you never know...
 	 */
 
@@ -9691,7 +9835,7 @@ static S32
 Action_ChangeMode ( const struct MsgPort * user, S32 type, PTR object, S32 new_mode, S32 * error_ptr )
 {
 	S32				  result = DOSFALSE;
-	struct FileLock * fl	 = NULL;
+	struct Lock *	  fl	 = NULL;
 	struct FileNode * fn	 = NULL;
 	struct LockNode * ln	 = NULL;
 	CONST_STR		  name;
@@ -9746,10 +9890,10 @@ Action_ChangeMode ( const struct MsgPort * user, S32 type, PTR object, S32 new_m
 	 */
 	if ( type == CHANGE_LOCK )
 	{
+		fl = object;
+
 		if ( lock_is_invalid ( fl, &error ) )
 			goto out;
-
-		fl = object;
 
 		ln = (struct LockNode *)fl->fl_Key;
 
@@ -9757,6 +9901,12 @@ Action_ChangeMode ( const struct MsgPort * user, S32 type, PTR object, S32 new_m
 
 		name	 = ln->ln_FullName;
 		old_mode = fl->fl_Access;
+
+		if ( ( new_mode == EXCLUSIVE_LOCK ) && ( ( ln->ln_File->dirent.attr & SMB_FILE_ATTRIBUTE_DIRECTORY ) != 0 ) )
+		{
+			error = ERROR_OBJECT_WRONG_TYPE;
+			goto out;
+		}
 
 		ln->ln_LastUser = user;
 	}
@@ -9891,12 +10041,21 @@ Action_MoreCache ( S32 buffer_delta, S32 * error_ptr )
 {
 	S32 result;
 	S32 old_size;
+	S64 new_size;
 
 	ENTER ();
 
 	old_size = smba_get_dircache_size ( ServerData );
 
-	result = smba_change_dircache_size ( ServerData, old_size + buffer_delta );
+	new_size = (S64)old_size + buffer_delta;
+
+	if ( new_size > INT32_MAX || new_size < INT32_MIN )
+	{
+		*error_ptr = ERROR_BAD_NUMBER;
+		return ( DOSFALSE );
+	}
+
+	result = smba_change_dircache_size ( ServerData, (S32)new_size );
 	if ( result == old_size && buffer_delta != 0 )
 	{
 		result		   = DOSFALSE;
@@ -9910,7 +10069,7 @@ Action_MoreCache ( S32 buffer_delta, S32 * error_ptr )
 /****************************************************************************/
 
 static S32
-Action_SetComment ( const struct MsgPort * user, struct FileLock * parent, CONST_PTR bcpl_name, CONST_PTR bcpl_comment,
+Action_SetComment ( const struct MsgPort * user, struct Lock * parent, CONST_PTR bcpl_name, CONST_PTR bcpl_comment,
 					S32 * error_ptr )
 {
 	S32			  result	= DOSFALSE;
@@ -9952,7 +10111,7 @@ Action_SetComment ( const struct MsgPort * user, struct FileLock * parent, CONST
 		goto out;
 	}
 
-	if ( NOT ServerData->server.unicode_enabled )
+	if ( ! ServerData->server.unicode_enabled )
 	{
 		error = translate_amiga_name_to_smb_name ( name, name_len, sizeof ( name ) );
 		if ( error != OK )
@@ -10000,7 +10159,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_LockRecord ( struct FileNode * fn, S32 offset, S32 length, S32 mode, U32 timeout, S32 * error_ptr )
+Action_LockRecord ( struct FileNode * fn, S64 offset, S64 length, S32 mode, U32 timeout, S32 * error_ptr )
 {
 	S32 result = DOSFALSE;
 	S32 error;
@@ -10027,7 +10186,7 @@ Action_LockRecord ( struct FileNode * fn, S32 offset, S32 length, S32 mode, U32 
 	}
 
 	/* Invalid offset, size or integer overflow? */
-	if ( offset < 0 || length <= 0 || offset + length < offset )
+	if ( offset < 0 || length <= 0 || length > INT64_MAX - offset )
 	{
 		error = ERROR_LOCK_COLLISION;
 		goto out;
@@ -10049,7 +10208,7 @@ Action_LockRecord ( struct FileNode * fn, S32 offset, S32 length, S32 mode, U32 
 		/* Is the timeout too large to be converted into
 		 * milliseconds?
 		 */
-		if ( timeout > 0xFFFFFFFFUL / TICKS_PER_SECOND )
+		if ( timeout > UINT32_MAX / ( 1000 / TICKS_PER_SECOND ) )
 			timeout = ~0UL; /* wait forever */
 		else
 			timeout *= 1000 / TICKS_PER_SECOND;
@@ -10075,7 +10234,7 @@ out:
 /****************************************************************************/
 
 static S32
-Action_FreeRecord ( struct FileNode * fn, S32 offset, S32 length, S32 * error_ptr )
+Action_FreeRecord ( struct FileNode * fn, S64 offset, S64 length, S32 * error_ptr )
 {
 	S32 result = DOSFALSE;
 	S32 error;
@@ -10094,7 +10253,7 @@ Action_FreeRecord ( struct FileNode * fn, S32 offset, S32 length, S32 * error_pt
 	D ( ( "file opened on '%s'", escape_name ( fn->fn_FullName ) ) );
 
 	/* Sanity checks... */
-	if ( offset < 0 || length <= 0 || offset + length < offset )
+	if ( offset < 0 || length <= 0 || length > INT64_MAX - offset )
 	{
 		error = ERROR_RECORD_NOT_LOCKED;
 		goto out;
@@ -10118,6 +10277,351 @@ out:
 }
 
 /****************************************************************************/
+
+/* SMB1 directory information has no persistent object identifier. Use the
+ * share-relative name consistently for object, file and directory queries.
+ */
+static U64
+examine_object_id ( CONST_STR path, CONST_STR child )
+{
+	U64 id;
+	U8 byte;
+	BOOL root;
+
+	root = strcmp ( path, SMB_ROOT_DIR_NAME ) == SAME;
+	id = UINT64_C ( 14695981039346656037 );
+
+	while ( *path != '\0' )
+	{
+		byte = (U8)*path++;
+
+		if ( ! CaseSensitive )
+			byte = ToUpper ( byte );
+
+		id = ( id ^ byte ) * UINT64_C ( 1099511628211 );
+	}
+
+	if ( child != NULL )
+	{
+		if ( ! root )
+			id = ( id ^ '\\' ) * UINT64_C ( 1099511628211 );
+
+		while ( *child != '\0' )
+		{
+			byte = (U8)*child++;
+
+			if ( ! CaseSensitive )
+				byte = ToUpper ( byte );
+
+			id = ( id ^ byte ) * UINT64_C ( 1099511628211 );
+		}
+	}
+
+	return ( id );
+}
+
+static struct ExamineData *
+make_examine_data ( struct PRIVATE_ExamineDirContext *context, CONST_STR name, const smba_stat_t *attributes,
+	U64 id, BOOL root, S32 *error )
+{
+	struct ExamineData *data;
+
+	char translated[MAX_FILENAME_LEN + 1];
+	size_t length;
+	U64 size;
+	S64 seconds;
+
+	length = strlen ( name );
+
+	if ( length >= sizeof ( translated ) )
+	{
+		*error = ERROR_BUFFER_OVERFLOW;
+		return ( NULL );
+	}
+
+	if ( ! root && ! ServerData->server.unicode_enabled )
+	{
+		memcpy ( translated, name, length + 1 );
+		*error = translate_smb_name_to_amiga_name ( translated, length, sizeof ( translated ) );
+
+		if ( *error != OK )
+			return ( NULL );
+
+		name = translated;
+	}
+
+	if ( ! root )
+	{
+		*error = validate_amigados_file_name ( name, length );
+
+		if ( *error != OK )
+			return ( NULL );
+	}
+
+	data = AllocDosObjectTags ( DOS_EXAMINEDATA, ADO_ExamineData_NameSize, length + 1,
+		ADO_ExamineData_CommentSize, 1, ADO_ExamineDir_Context, context, TAG_END );
+
+	if ( data == NULL )
+	{
+		*error = ERROR_NO_FREE_STORE;
+		return ( NULL );
+	}
+
+	memcpy ( data->Name, name, length + 1 );
+	data->Comment[0] = '\0';
+	data->ObjectID = id;
+	data->RefCount = 0;
+	data->OwnerUID = 0;
+	data->OwnerGID = 0;
+	data->Protection = 0;
+	data->FileSize = -1;
+
+	if ( root )
+	{
+		data->Type = FSO_TYPE_DIRECTORY;
+		data->Date = VolumeNode->dol_misc.dol_volume.dol_VolumeDate;
+	}
+	else
+	{
+		data->Type = attributes->is_dir ? FSO_TYPE_DIRECTORY : FSO_TYPE_FILE;
+		size = ( (U64)attributes->size_high << 32 ) | attributes->size_low;
+
+		if ( ! attributes->is_dir && size <= INT64_MAX )
+			data->FileSize = (S64)size;
+
+		if ( attributes->is_read_only )
+			data->Protection |= EXDF_NO_DELETE;
+
+		if ( ! attributes->was_changed_since_last_archive )
+			data->Protection |= EXDF_ARCHIVE;
+
+		seconds = attributes->mtime == 0 ? attributes->ctime : attributes->mtime;
+		seconds -= UNIX_TIME_OFFSET + get_time_zone_delta ();
+
+		if ( seconds < 0 )
+			seconds = 0;
+
+		data->Date.ds_Days = seconds / ( 24 * 60 * 60 );
+		data->Date.ds_Minute = ( seconds % ( 24 * 60 * 60 ) ) / 60;
+		data->Date.ds_Tick = ( seconds % 60 ) * TICKS_PER_SECOND;
+	}
+
+	*error = OK;
+
+	return ( data );
+}
+
+static struct ExamineData *
+examine_open_object ( smba_file_t *file, CONST_STR path, S32 *error )
+{
+	smba_stat_t attributes;
+
+	CONST_STR name;
+	BOOL root;
+
+	root = strcmp ( path, SMB_ROOT_DIR_NAME ) == SAME;
+
+	if ( root )
+	{
+		name = (CONST_STR)BADDR ( VolumeNode->dol_Name ) + 1;
+	}
+	else
+	{
+		if ( smba_getattr ( file, &attributes, error ) < 0 )
+		{
+			*error = map_errno_to_ioerr ( *error );
+			return ( NULL );
+		}
+
+		name = get_base_name ( path, strlen ( path ) );
+	}
+
+	return ( make_examine_data ( NULL, name, &attributes, examine_object_id ( path, NULL ), root, error ) );
+}
+
+static struct ExamineData *
+examine_object ( const struct MsgPort *user, struct Lock *lock, CONST_STR name, S32 *error )
+{
+	struct ExamineData *result;
+	struct LockNode *node;
+	struct Lock *temporary;
+
+	_Alignas(U32) U8 packet_name[MAX_FILENAME_LEN + 2];
+	size_t length;
+	S32 unlock_error;
+
+	if ( file_system_disabled )
+	{
+		*error = ERROR_NO_DISK;
+		return ( NULL );
+	}
+
+	temporary = NULL;
+
+	if ( name != NULL && *name != '\0' )
+	{
+		length = strlen ( name );
+
+		if ( length > MAX_FILENAME_LEN )
+		{
+			*error = ERROR_INVALID_COMPONENT_NAME;
+			return ( NULL );
+		}
+
+		packet_name[0] = (U8)length;
+		memcpy ( packet_name + 1, name, length + 1 );
+		temporary = BADDR ( Action_LocateObject ( user, lock, packet_name, SHARED_LOCK, error ) );
+
+		if ( temporary == NULL )
+			return ( NULL );
+
+		lock = temporary;
+	}
+
+	if ( lock == NULL )
+	{
+		result = examine_open_object ( NULL, SMB_ROOT_DIR_NAME, error );
+	}
+	else if ( lock_is_invalid ( lock, error ) )
+	{
+		result = NULL;
+	}
+	else
+	{
+		node = (struct LockNode *)lock->fl_Key;
+		node->ln_LastUser = user;
+		result = examine_open_object ( node->ln_File, node->ln_FullName, error );
+	}
+
+	if ( temporary != NULL )
+		Action_FreeLock ( temporary, &unlock_error );
+
+	return ( result );
+}
+
+struct ExamineDirScan
+{
+	struct PRIVATE_ExamineDirContext *context;
+	CONST_STR parent_path;
+	S32 error;
+	S32 next_offset;
+};
+
+static S32
+examine_dir_entry ( PTR user_data, S32 position, S32 next_position, CONST_STR name, S32 eof,
+	const smba_stat_t *attributes )
+{
+	struct ExamineDirScan *scan;
+	struct ExamineData *data;
+
+	U64 id;
+
+	(void)position;
+
+	scan = user_data;
+	scan->next_offset = eof ? -1 : next_position;
+
+	if ( ! name_is_acceptable ( name ) || ( attributes->is_hidden && OmitHidden ) )
+		return ( FALSE );
+
+	id = examine_object_id ( scan->parent_path, name );
+	data = make_examine_data ( scan->context, name, attributes, id, FALSE, &scan->error );
+
+	if ( data == NULL )
+	{
+		if ( scan->error == ERROR_NO_FREE_STORE )
+			return ( TRUE );
+
+		scan->error = OK;
+		return ( FALSE );
+	}
+
+	AddTail ( (struct List *)&scan->context->FreshNodeList, (struct Node *)data );
+
+	/* DOS consumes the fresh node before requesting the next entry. */
+	return ( TRUE );
+}
+
+static S32
+examine_directory ( const struct MsgPort *user, struct PRIVATE_ExamineDirContext *context, S32 *error )
+{
+	struct ExamineDirScan scan;
+	struct LockNode *node;
+	struct Node *stale;
+
+	S32 offset;
+	BOOL restart;
+
+	if ( context == NULL )
+	{
+		*error = ERROR_REQUIRED_ARG_MISSING;
+		return ( DOSFALSE );
+	}
+
+	while ( ( stale = RemHead ( (struct List *)&context->StaleNodeList ) ) != NULL )
+		FreeDosObject ( DOS_EXAMINEDATA, stale );
+
+	*error = context->FSPrivate[1];
+
+	if ( *error != OK )
+		return ( DOSFALSE );
+
+	if ( file_system_disabled )
+	{
+		*error = ERROR_NO_DISK;
+		goto finish;
+	}
+
+	if ( lock_is_invalid ( context->ReferenceLock, error ) )
+		goto finish;
+
+	node = (struct LockNode *)context->ReferenceLock->fl_Key;
+
+	if ( ( node->ln_File->dirent.attr & SMB_FILE_ATTRIBUTE_DIRECTORY ) == 0 )
+	{
+		*error = ERROR_OBJECT_WRONG_TYPE;
+		goto finish;
+	}
+
+	node->ln_LastUser = user;
+	offset = (S32)context->FSPrivate[0];
+
+	if ( offset < 0 )
+	{
+		*error = ERROR_NO_MORE_ENTRIES;
+		goto finish;
+	}
+
+	restart = offset == 0 || node->ln_RestartExamine;
+
+	if ( restart )
+		offset = 0;
+
+	node->ln_RestartExamine = FALSE;
+
+	scan.context = context;
+	scan.parent_path = node->ln_FullName;
+	scan.error = OK;
+	scan.next_offset = -1;
+
+	if ( smba_readdir ( node->ln_File, offset, restart, &scan, examine_dir_entry, NULL, error ) < 0 )
+	{
+		*error = map_errno_to_ioerr ( *error );
+		goto finish;
+	}
+
+	context->FSPrivate[0] = (U32)scan.next_offset;
+
+	if ( ! IsMinListEmpty ( &context->FreshNodeList ) )
+		return ( DOSTRUE );
+
+	*error = scan.error == OK ? ERROR_NO_MORE_ENTRIES : scan.error;
+
+finish:
+	context->FSPrivate[1] = (U32)*error;
+
+	return ( DOSFALSE );
+}
 
 #if defined( ACTION_FILESYSTEM_ATTR )
 
@@ -10227,13 +10731,13 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 
 	display_error_message_list ();
 
-	if ( NOT Quiet && WBStartup == NULL )
+	if ( ! Quiet && WBStartup == NULL )
 	{
 		struct CommandLineInterface * cli;
 
 		cli = Cli ();
 
-		if ( NOT cli->cli_Background )
+		if ( ! cli->cli_Background )
 		{
 			S32 max_cli;
 			S32 which;
@@ -10620,10 +11124,82 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 				}
 #endif /* DEBUG */
 
+				if ( ( dp->dp_Res1 == DP64_INIT )
+						 && ( ( ( dp->dp_Action >= ACTION_CHANGE_FILE_POSITION64 )
+								&& ( dp->dp_Action <= ACTION_GET_FILE_SIZE64 ) )
+							  || ( dp->dp_Action == ACTION_LOCK_RECORD64 )
+							  || ( dp->dp_Action == ACTION_FREE_RECORD64 ) ) )
+				{
+					struct DosPacket64 * request;
+					struct FileNode *	 file;
+
+					request = (struct DosPacket64 *)dp;
+					file	= (struct FileNode *)(uintptr_t)request->dp_Arg1;
+					res2	= 0;
+
+					switch ( request->dp_Type )
+					{
+						case ACTION_CHANGE_FILE_POSITION64:
+							Action_Seek ( file, request->dp_Arg2, request->dp_Arg3, TRUE, &res2 );
+							request->dp_Res1 = res2 == 0 ? DOSTRUE : DOSFALSE;
+							break;
+
+						case ACTION_CHANGE_FILE_SIZE64:
+							Action_SetFileSize ( file, request->dp_Arg2, request->dp_Arg3, TRUE, &res2 );
+							request->dp_Res1 = res2 == 0 ? DOSTRUE : DOSFALSE;
+							break;
+
+						case ACTION_GET_FILE_POSITION64:
+						case ACTION_GET_FILE_SIZE64:
+							request->dp_Res1 = file_position_or_size ( file, request->dp_Type == ACTION_GET_FILE_SIZE64, &res2 );
+							break;
+						case ACTION_LOCK_RECORD64:
+						case ACTION_FREE_RECORD64:
+						{
+							const struct FileHandle *handle = (const struct FileHandle *)(uintptr_t)request->dp_Arg1;
+
+							if ( handle == NULL )
+							{
+								request->dp_Res1 = DOSFALSE;
+								res2 = ERROR_REQUIRED_ARG_MISSING;
+								break;
+							}
+
+							file = (struct FileNode *)(uintptr_t)handle->fh_Arg1;
+
+							if ( request->dp_Type == ACTION_LOCK_RECORD64 )
+								request->dp_Res1 = Action_LockRecord ( file, request->dp_Arg2, request->dp_Arg5,
+									request->dp_Arg3, (U32)request->dp_Arg4, &res2 );
+							else
+								request->dp_Res1 = Action_FreeRecord ( file, request->dp_Arg2, request->dp_Arg5, &res2 );
+							break;
+						}
+
+					}
+
+					/* Preserve the DosPacket64 format marker in the reply. */
+					ReplyPkt ( dp, request->dp_Res0, res2 );
+
+					continue;
+				}
+
 				res2 = 0;
 
 				switch ( dp->dp_Action )
 				{
+					case ACTION_SHUTDOWN:
+
+						if ( ! IsMinListEmpty ( &FileList ) || ! IsMinListEmpty ( &LockList ) )
+						{
+							res1 = DOSFALSE;
+							res2 = ERROR_OBJECT_IN_USE;
+							break;
+						}
+
+						ShutdownPacket = dp;
+						Quit = TRUE;
+						break;
+
 					case ACTION_DIE:
 
 						SHOWMSG ( "ACTION_DIE" );
@@ -10654,8 +11230,8 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 					case ACTION_LOCATE_OBJECT:
 						/* Lock,Name,Mode -> Lock */
 
-						res1 = Action_LocateObject ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
-													 BADDR ( dp->dp_Arg2 ), dp->dp_Arg3, &res2 );
+						res1 = Action_LocateObject ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ), BADDR ( dp->dp_Arg2 ),
+													 dp->dp_Arg3, &res2 );
 						break;
 
 					case ACTION_RENAME_DISK:
@@ -10667,22 +11243,21 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 					case ACTION_FREE_LOCK:
 						/* Lock -> Bool */
 
-						res1 = Action_FreeLock ( (struct FileLock *)BADDR ( dp->dp_Arg1 ), &res2 );
+						res1 = Action_FreeLock ( (struct Lock *)BADDR ( dp->dp_Arg1 ), &res2 );
 						break;
 
 					case ACTION_DELETE_OBJECT:
 						/* Lock,Name -> Bool */
 
-						res1 = Action_DeleteObject ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
-													 BADDR ( dp->dp_Arg2 ), &res2 );
+						res1 = Action_DeleteObject ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ), BADDR ( dp->dp_Arg2 ),
+													 &res2 );
 						break;
 
 					case ACTION_RENAME_OBJECT:
 						/* Source lock,source name,destination lock,destination name -> Bool */
 
-						res1
-							= Action_RenameObject ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), BADDR ( dp->dp_Arg2 ),
-													(struct FileLock *)BADDR ( dp->dp_Arg3 ), BADDR ( dp->dp_Arg4 ), &res2 );
+						res1 = Action_RenameObject ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ), BADDR ( dp->dp_Arg2 ),
+													 (struct Lock *)BADDR ( dp->dp_Arg3 ), BADDR ( dp->dp_Arg4 ), &res2 );
 
 						break;
 
@@ -10712,34 +11287,103 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 					case ACTION_COPY_DIR:
 						/* Lock -> Lock */
 
-						res1 = Action_CopyDir ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), &res2 );
+						res1 = Action_CopyDir ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ), &res2 );
 						break;
 
 					case ACTION_SET_PROTECT:
 						/* (Ignore),Lock,Name,Mask -> Bool */
 
-						res1 = Action_SetProtect ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ),
+						res1 = Action_SetProtect ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ),
 												   dp->dp_Arg4, &res2 );
 						break;
 
 					case ACTION_CREATE_DIR:
 						/* Lock,Name -> Lock */
 
-						res1 = Action_CreateDir ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), BADDR ( dp->dp_Arg2 ),
+						res1 = Action_CreateDir ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ), BADDR ( dp->dp_Arg2 ),
 												  &res2 );
+						break;
+
+					case ACTION_FLUSH:
+						if ( file_system_disabled )
+						{
+							res1 = DOSFALSE;
+							res2 = ERROR_NO_DISK;
+						}
+						else if ( smb_proc_flush ( &ServerData->server, &res2 ) < 0 )
+						{
+							res1 = DOSFALSE;
+							res2 = map_errno_to_ioerr ( res2 );
+						}
+						else
+						{
+							res1 = DOSTRUE;
+						}
+						break;
+
+					case ACTION_SAME_FH:
+					{
+						const struct FileNode *first = (const struct FileNode *)(uintptr_t)dp->dp_Arg1;
+						const struct FileNode *second = (const struct FileNode *)(uintptr_t)dp->dp_Arg2;
+
+						res1 = DOSFALSE;
+						if ( file_system_disabled )
+							res2 = ERROR_NO_DISK;
+						else if ( ! file_is_invalid ( first, &res2 ) && ! file_is_invalid ( second, &res2 ) )
+							res1 = compare_names ( first->fn_FullName, second->fn_FullName ) == SAME ? DOSTRUE : DOSFALSE;
+						break;
+					}
+
+					case ACTION_EXAMINEDATA_OBJ:
+						if ( dp->dp_Arg2 == 0 )
+						{
+							res1 = 0;
+							res2 = ERROR_REQUIRED_ARG_MISSING;
+						}
+						else
+							res1 = (S32)(uintptr_t)examine_object ( dp->dp_Port,
+								(struct Lock *)(uintptr_t)dp->dp_Arg1, (CONST_STR)(uintptr_t)dp->dp_Arg2, &res2 );
+						break;
+
+					case ACTION_EXAMINEDATA:
+						if ( dp->dp_Arg1 == 0 )
+						{
+							res1 = 0;
+							res2 = ERROR_REQUIRED_ARG_MISSING;
+						}
+						else
+							res1 = (S32)(uintptr_t)examine_object ( dp->dp_Port,
+								(struct Lock *)(uintptr_t)dp->dp_Arg1, NULL, &res2 );
+						break;
+
+					case ACTION_EXAMINEDATA_FH:
+					{
+						struct FileNode *file = (struct FileNode *)(uintptr_t)dp->dp_Arg1;
+
+						res1 = 0;
+						if ( file_system_disabled )
+							res2 = ERROR_NO_DISK;
+						else if ( ! file_is_invalid ( file, &res2 ) )
+							res1 = (S32)(uintptr_t)examine_open_object ( file->fn_File, file->fn_FullName, &res2 );
+						break;
+					}
+
+					case ACTION_EXAMINEDATA_DIR:
+						res1 = examine_directory ( dp->dp_Port,
+							(struct PRIVATE_ExamineDirContext *)(uintptr_t)dp->dp_Arg1, &res2 );
 						break;
 
 					case ACTION_EXAMINE_OBJECT:
 						/* FileLock,FileInfoBlock -> Bool */
 
-						res1 = Action_ExamineObject ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+						res1 = Action_ExamineObject ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ),
 													  (struct FileInfoBlock *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_EXAMINE_NEXT:
 						/* FileLock,FileInfoBlock -> Bool */
 
-						res1 = Action_ExamineNext ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+						res1 = Action_ExamineNext ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ),
 													(struct FileInfoBlock *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
@@ -10757,21 +11401,21 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 					case ACTION_INFO:
 						/* FileLock,InfoData -> Bool */
 
-						res1 = Action_Info ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+						res1 = Action_Info ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ),
 											 (struct InfoData *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_SET_COMMENT:
 						/* (Ignore),FileLock,Name,Comment -> Bool */
 
-						res1 = Action_SetComment ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ),
+						res1 = Action_SetComment ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ),
 												   BADDR ( dp->dp_Arg4 ), &res2 );
 						break;
 
 					case ACTION_PARENT:
 						/* Lock -> Lock */
 
-						res1 = Action_Parent ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), &res2 );
+						res1 = Action_Parent ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ), &res2 );
 						break;
 
 					case ACTION_INHIBIT:
@@ -10786,15 +11430,15 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 					case ACTION_SET_DATE:
 						/* (Ignore),FileLock,Name,DateStamp(APTR) -> Bool */
 
-						res1 = Action_SetDate ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ),
+						res1 = Action_SetDate ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ),
 												(struct DateStamp *)dp->dp_Arg4, &res2 );
 						break;
 
 					case ACTION_SAME_LOCK:
 						/* Lock,Lock -> Bool */
 
-						res1 = Action_SameLock ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
-												 (struct FileLock *)BADDR ( dp->dp_Arg2 ), &res2 );
+						res1 = Action_SameLock ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ),
+												 (struct Lock *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_READ:
@@ -10815,7 +11459,7 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 						/* FileHandle,FileLock,Name -> Bool */
 
 						res1 = Action_Find ( dp->dp_Port, dp->dp_Action, (struct FileHandle *)BADDR ( dp->dp_Arg1 ),
-											 (struct FileLock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ), &res2 );
+											 (struct Lock *)BADDR ( dp->dp_Arg2 ), BADDR ( dp->dp_Arg3 ), &res2 );
 						break;
 
 					case ACTION_END:
@@ -10827,13 +11471,13 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 					case ACTION_SEEK:
 						/* FileHandle->fh_Arg1,Position,Mode -> Position */
 
-						res1 = Action_Seek ( (struct FileNode *)dp->dp_Arg1, dp->dp_Arg2, dp->dp_Arg3, &res2 );
+						res1 = Action_Seek ( (struct FileNode *)dp->dp_Arg1, dp->dp_Arg2, dp->dp_Arg3, FALSE, &res2 );
 						break;
 
 					case ACTION_SET_FILE_SIZE:
 						/* FileHandle->fh_Arg1,Offset,Mode -> New file size */
 
-						res1 = Action_SetFileSize ( (struct FileNode *)dp->dp_Arg1, dp->dp_Arg2, dp->dp_Arg3, &res2 );
+						res1 = Action_SetFileSize ( (struct FileNode *)dp->dp_Arg1, dp->dp_Arg2, dp->dp_Arg3, FALSE, &res2 );
 						break;
 
 					case ACTION_WRITE_PROTECT:
@@ -10846,7 +11490,7 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 						/* FileHandle(BPTR),FileLock -> Bool */
 
 						res1 = Action_FHFromLock ( (struct FileHandle *)BADDR ( dp->dp_Arg1 ),
-												   (struct FileLock *)BADDR ( dp->dp_Arg2 ), &res2 );
+												   (struct Lock *)BADDR ( dp->dp_Arg2 ), &res2 );
 						break;
 
 					case ACTION_IS_FILESYSTEM:
@@ -10884,7 +11528,7 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 							break;
 						}
 
-						res1 = Action_ExamineAll ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ), (U8 *)dp->dp_Arg2,
+						res1 = Action_ExamineAll ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ), (U8 *)dp->dp_Arg2,
 												   dp->dp_Arg3, dp->dp_Arg4, (struct ExAllControl *)dp->dp_Arg5, &res2 );
 
 						break;
@@ -10899,7 +11543,7 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 					case ACTION_EXAMINE_ALL_END:
 						/* FileLock,ExAllData(APTR),Size,Type,ExAllControl(APTR) -> Bool */
 
-						res1 = Action_ExamineAllEnd ( dp->dp_Port, (struct FileLock *)BADDR ( dp->dp_Arg1 ),
+						res1 = Action_ExamineAllEnd ( dp->dp_Port, (struct Lock *)BADDR ( dp->dp_Arg1 ),
 													  (struct ExAllControl *)dp->dp_Arg5, &res2 );
 
 						break;
@@ -10993,6 +11637,9 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 				}
 #endif /* DEBUG */
 
+				if ( dp == ShutdownPacket )
+					break;
+
 				ReplyPkt ( dp, res1, res2 );
 			}
 
@@ -11029,7 +11676,7 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 					  ln = (struct LockNode *)ln->ln_MinNode.mln_Succ )
 				{
 					D ( ( "  name='%s'", escape_name ( ln->ln_FullName ) ) );
-					D ( ( "  mode=%ld", ln->ln_FileLock.fl_Access ) );
+					D ( ( "  mode=%ld", ln->ln_FileLock->fl_Access ) );
 					D ( ( "" ) );
 				}
 			}
@@ -11048,7 +11695,7 @@ file_system_handler ( BOOL raise_priority, CONST_STR volume_name, CONST_STR serv
 				SHOWMSG ( "locks or files still pending; cannot quit yet" );
 			}
 		}
-	} while ( NOT done );
+	} while ( ! done );
 
 	if ( raise_priority )
 	{

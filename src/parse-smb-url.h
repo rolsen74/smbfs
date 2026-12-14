@@ -60,6 +60,7 @@ struct smb_url_args
 
 S32 could_be_smb_url(CONST_STR arg);
 struct smb_url_args * parse_smb_url_args(CONST_STR arg);
+/* Release the returned object and all of its component strings. */
 void free_smb_url_args(struct smb_url_args *args);
 
 /****************************************************************************/
