@@ -648,6 +648,6 @@ If you want to submit a bug report or an enhancement request, please enclose suf
 
 ## 10. Source code
 
-**smbfs** is distributed under the terms of the GNU General Public License (version 2). The source code should have accompanied this program; if it hasn't, please contact the author for a copy.
+**smbfs** is distributed under the terms of the GNU General Public License (version 2). The inherited Sharity-Light code was distributed under GPL version 2. Files that explicitly allow later GPL versions retain that grant. See [LICENSE](LICENSE) for the distribution license. The source code should have accompanied this program; if it hasn't, please contact the author for a copy.
 
 The program was compiled using the *SAS/C* 6.58 compiler, with the *Roadshow* SDK providing for the TCP/IP stack API header files.

@@ -3,4 +3,7 @@
 *.debug
 *.s
 *.i
-/source_code/netinclude
+/src/netinclude
+/bin/
+/obj/
+/smbfs.lha
